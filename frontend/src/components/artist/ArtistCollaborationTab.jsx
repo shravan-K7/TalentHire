@@ -58,6 +58,10 @@ import {
   respondToArtistTeamBooking,
   fetchArtistMemberConfirmations,
   respondToArtistMemberConfirmation,
+  fetchTeamPackages,
+  createTeamPackage,
+  updateTeamPackage,
+  deleteTeamPackage,
 } from "../../js/auth";
 import "../../css/ArtistCollaboration.css";
 
@@ -125,6 +129,25 @@ export default function ArtistCollaborationTab({
   const [portfolioSaving, setPortfolioSaving] = useState(false);
   const [portfolioError, setPortfolioError] = useState("");
   const [activePreviewMedia, setActivePreviewMedia] = useState(null);
+
+  // Team Packages State (Phase 5B)
+  const [teamPackages, setTeamPackages] = useState([]);
+  const [packagesLoading, setPackagesLoading] = useState(false);
+  const [showPackageModal, setShowPackageModal] = useState(false);
+  const [editingPackage, setEditingPackage] = useState(null);
+  const [packageForm, setPackageForm] = useState({
+    name: "",
+    description: "",
+    starting_price: "",
+    duration_minutes: 60,
+    category: "",
+    included_services_text: "",
+    requirements: "",
+    participating_member_ids: [],
+    is_active: true,
+  });
+  const [packageSubmitting, setPackageSubmitting] = useState(false);
+  const [packageError, setPackageError] = useState("");
 
   // Invitations State
   const [invitations, setInvitations] = useState([]);
@@ -355,6 +378,19 @@ export default function ArtistCollaborationTab({
     }
   }, []);
 
+  const loadTeamPackages = useCallback(async (teamId) => {
+    if (!teamId) return;
+    setPackagesLoading(true);
+    try {
+      const res = await fetchTeamPackages(teamId);
+      setTeamPackages(res.packages || []);
+    } catch (err) {
+      console.warn("Failed to load team packages:", err);
+    } finally {
+      setPackagesLoading(false);
+    }
+  }, []);
+
   // Team Bookings & Member Confirmations Handlers (Phase 6)
   const loadArtistTeamBookings = useCallback(async (teamId) => {
     if (!teamId) return;
@@ -435,14 +471,16 @@ export default function ArtistCollaborationTab({
     if (selectedTeamId) {
       loadTeamDetail(selectedTeamId);
       loadTeamPortfolio(selectedTeamId);
+      loadTeamPackages(selectedTeamId);
       loadArtistTeamBookings(selectedTeamId);
     } else {
       setTeamDetail(null);
       setTeamPortfolio([]);
+      setTeamPackages([]);
       setArtistTeamBookings([]);
       setTeamViewTab("overview");
     }
-  }, [selectedTeamId, loadTeamDetail, loadTeamPortfolio, loadArtistTeamBookings]);
+  }, [selectedTeamId, loadTeamDetail, loadTeamPortfolio, loadTeamPackages, loadArtistTeamBookings]);
 
   useEffect(() => {
     if (teamDetail) {
@@ -582,6 +620,139 @@ export default function ArtistCollaborationTab({
     } catch (err) {
       showActionToast("Failed to save new order.");
       loadTeamPortfolio(selectedTeamId);
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // Handlers: Team Packages (Phase 5B)
+  // --------------------------------------------------------------------------
+
+  const handleOpenCreatePackage = () => {
+    const activeMemberIds = (teamDetail?.active_members || []).map((m) => m.artist_id || m.id);
+    setPackageForm({
+      name: "",
+      description: "",
+      starting_price: "",
+      duration_minutes: 60,
+      category: teamDetail?.category?.name || "Singers",
+      included_services_text: "",
+      requirements: "",
+      participating_member_ids: activeMemberIds,
+      is_active: true,
+    });
+    setEditingPackage(null);
+    setPackageError("");
+    setShowPackageModal(true);
+  };
+
+  const handleOpenEditPackage = (pkg) => {
+    const participatingIds = (pkg.participating_members || []).map((m) => m.artist_id || m.id);
+    setPackageForm({
+      name: pkg.name || "",
+      description: pkg.description || "",
+      starting_price: pkg.starting_price !== undefined ? String(pkg.starting_price) : "",
+      duration_minutes: pkg.duration_minutes || 60,
+      category: pkg.category || teamDetail?.category?.name || "Singers",
+      included_services_text: Array.isArray(pkg.included_services) ? pkg.included_services.join("\n") : "",
+      requirements: pkg.requirements || "",
+      participating_member_ids: participatingIds,
+      is_active: pkg.is_active !== false,
+    });
+    setEditingPackage(pkg);
+    setPackageError("");
+    setShowPackageModal(true);
+  };
+
+  const toggleParticipatingMember = (artistId) => {
+    setPackageForm((prev) => {
+      const exists = prev.participating_member_ids.includes(artistId);
+      return {
+        ...prev,
+        participating_member_ids: exists
+          ? prev.participating_member_ids.filter((id) => id !== artistId)
+          : [...prev.participating_member_ids, artistId],
+      };
+    });
+  };
+
+  const handleSavePackage = async (e) => {
+    e.preventDefault();
+    setPackageError("");
+
+    if (!packageForm.name.trim()) {
+      setPackageError("Package name is required.");
+      return;
+    }
+    const priceNum = parseFloat(packageForm.starting_price);
+    if (isNaN(priceNum) || priceNum < 0) {
+      setPackageError("Starting price must be a valid non-negative number.");
+      return;
+    }
+    const durationNum = parseInt(packageForm.duration_minutes, 10);
+    if (isNaN(durationNum) || durationNum <= 0) {
+      setPackageError("Duration must be a positive number of minutes.");
+      return;
+    }
+    if (!packageForm.participating_member_ids || packageForm.participating_member_ids.length === 0) {
+      setPackageError("Please select at least one participating team member.");
+      return;
+    }
+
+    const includedServices = packageForm.included_services_text
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const payload = {
+      name: packageForm.name.trim(),
+      description: packageForm.description.trim(),
+      starting_price: priceNum,
+      duration_minutes: durationNum,
+      category: packageForm.category.trim() || (teamDetail?.category?.name || "Singers"),
+      included_services: includedServices,
+      requirements: packageForm.requirements.trim(),
+      participating_member_ids: packageForm.participating_member_ids,
+      is_active: packageForm.is_active,
+    };
+
+    setPackageSubmitting(true);
+    try {
+      if (editingPackage) {
+        const res = await updateTeamPackage(selectedTeamId, editingPackage.id, payload);
+        showActionToast(res.message || "Package updated successfully!");
+      } else {
+        const res = await createTeamPackage(selectedTeamId, payload);
+        showActionToast(res.message || "Package created successfully!");
+      }
+      setShowPackageModal(false);
+      loadTeamPackages(selectedTeamId);
+    } catch (err) {
+      setPackageError(err.message || "Failed to save package.");
+    } finally {
+      setPackageSubmitting(false);
+    }
+  };
+
+  const handleDeletePackage = async (pkgId) => {
+    if (!window.confirm("Are you sure you want to delete this performance package?")) return;
+    try {
+      const res = await deleteTeamPackage(selectedTeamId, pkgId);
+      showActionToast(res.message || "Package deleted successfully!");
+      loadTeamPackages(selectedTeamId);
+    } catch (err) {
+      showActionToast(err.message || "Failed to delete package.");
+    }
+  };
+
+  const handleTogglePackageStatus = async (pkg) => {
+    try {
+      await updateTeamPackage(selectedTeamId, pkg.id, {
+        is_active: !pkg.is_active,
+      });
+      showActionToast(`Package marked as ${!pkg.is_active ? "active" : "inactive"}.`);
+      loadTeamPackages(selectedTeamId);
+    } catch (err) {
+      showActionToast(err.message || "Failed to update package status.");
     }
   };
 
@@ -1017,6 +1188,18 @@ export default function ArtistCollaborationTab({
                 >
                   <Film size={16} />
                   <span>Team Portfolio ({teamPortfolio.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`collab-subnav-btn ${teamViewTab === "packages" ? "active" : ""}`}
+                  onClick={() => {
+                    setTeamViewTab("packages");
+                    loadTeamPackages(selectedTeamId);
+                  }}
+                >
+                  <Package size={16} />
+                  <span>Packages ({teamPackages.length})</span>
                 </button>
 
                 <button
@@ -1627,6 +1810,237 @@ export default function ArtistCollaborationTab({
                 </div>
               )}
 
+              {/* TAB CONTENT: TEAM PACKAGES (Phase 5B) */}
+              {teamViewTab === "packages" && (
+                <div className="collab-profile-card">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #282828", paddingBottom: "14px", flexWrap: "wrap", gap: "12px" }}>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: "1.2rem", fontWeight: 700, color: "#fff" }}>
+                        Combined Performance Packages
+                      </h3>
+                      <p style={{ margin: "4px 0 0", fontSize: "0.85rem", color: "#9ca3af" }}>
+                        Create ready-to-book performance packages showcasing what your team offers together with transparent pricing.
+                      </p>
+                    </div>
+
+                    {teamDetail.is_owner ? (
+                      <button
+                        type="button"
+                        className="collab-btn-primary"
+                        onClick={handleOpenCreatePackage}
+                      >
+                        <Plus size={16} />
+                        <span>Create Package</span>
+                      </button>
+                    ) : (
+                      <span style={{ fontSize: "0.82rem", color: "#888", fontStyle: "italic" }}>
+                        Only the team owner can create or edit performance packages.
+                      </span>
+                    )}
+                  </div>
+
+                  {packagesLoading ? (
+                    <div style={{ textAlign: "center", padding: "40px", color: "#888" }}>
+                      Loading performance packages...
+                    </div>
+                  ) : teamPackages.length === 0 ? (
+                    <div
+                      style={{
+                        padding: "40px 20px",
+                        textAlign: "center",
+                        background: "#141414",
+                        borderRadius: "10px",
+                        border: "1px dashed #333",
+                        color: "#888",
+                        marginTop: "16px",
+                      }}
+                    >
+                      <Package size={36} color="#FF5722" style={{ marginBottom: "12px" }} />
+                      <h4 style={{ color: "#fff", margin: "0 0 6px" }}>No packages created yet</h4>
+                      <p style={{ fontSize: "0.88rem", margin: 0, maxWidth: "440px", marginInline: "auto" }}>
+                        {teamDetail.is_owner
+                          ? "Combine your team's musical, dance, or stage talents into clear performance packages with set prices and durations."
+                          : "The team owner has not set up any performance packages yet."}
+                      </p>
+                      {teamDetail.is_owner && (
+                        <button
+                          type="button"
+                          className="collab-btn-primary"
+                          onClick={handleOpenCreatePackage}
+                          style={{ marginTop: "16px" }}
+                        >
+                          <Plus size={16} />
+                          <span>Create First Package</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "20px", marginTop: "16px" }}>
+                      {teamPackages.map((pkg) => (
+                        <div
+                          key={pkg.id}
+                          style={{
+                            background: "#161616",
+                            border: `1px solid ${pkg.is_active ? "#2e2e2e" : "#222"}`,
+                            borderRadius: "10px",
+                            padding: "20px",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "space-between",
+                            opacity: pkg.is_active ? 1 : 0.75,
+                          }}
+                        >
+                          <div>
+                            {/* Header: Name, Status badge, Price */}
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px", marginBottom: "8px" }}>
+                              <div>
+                                <h4 style={{ margin: "0 0 6px", fontSize: "1.1rem", fontWeight: 700, color: "#fff" }}>
+                                  {pkg.name}
+                                </h4>
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                                  <span
+                                    style={{
+                                      display: "inline-block",
+                                      padding: "2px 8px",
+                                      borderRadius: "12px",
+                                      fontSize: "0.72rem",
+                                      fontWeight: 700,
+                                      background: pkg.is_active ? "rgba(34, 197, 94, 0.15)" : "rgba(107, 114, 128, 0.2)",
+                                      color: pkg.is_active ? "#4ade80" : "#9ca3af",
+                                      border: `1px solid ${pkg.is_active ? "rgba(34, 197, 94, 0.4)" : "rgba(107, 114, 128, 0.4)"}`,
+                                    }}
+                                  >
+                                    {pkg.is_active ? "Active & Public" : "Draft / Inactive"}
+                                  </span>
+                                  {pkg.category && (
+                                    <span style={{ fontSize: "0.75rem", color: "#FF5722", background: "rgba(255, 87, 34, 0.1)", padding: "2px 6px", borderRadius: "4px" }}>
+                                      {pkg.category}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div style={{ textAlign: "right" }}>
+                                <div style={{ fontSize: "1.2rem", fontWeight: 800, color: "#FF5722" }}>
+                                  ₹{Number(pkg.starting_price).toLocaleString("en-IN")}
+                                </div>
+                                <span style={{ fontSize: "0.72rem", color: "#888" }}>starting from</span>
+                              </div>
+                            </div>
+
+                            {/* Duration */}
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "#9ca3af", fontSize: "0.82rem", margin: "10px 0" }}>
+                              <Clock size={14} color="#FF5722" />
+                              <span>Duration: <strong>{pkg.duration_display || `${pkg.duration_minutes} mins`}</strong></span>
+                            </div>
+
+                            {/* Description */}
+                            {pkg.description && (
+                              <p style={{ color: "#d1d5db", fontSize: "0.85rem", lineHeight: 1.45, margin: "0 0 12px" }}>
+                                {pkg.description}
+                              </p>
+                            )}
+
+                            {/* Inclusions */}
+                            {pkg.included_services && pkg.included_services.length > 0 && (
+                              <div style={{ marginBottom: "12px" }}>
+                                <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "#888", marginBottom: "6px" }}>
+                                  Included:
+                                </div>
+                                <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "4px" }}>
+                                  {pkg.included_services.map((srv, idx) => (
+                                    <li key={idx} style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.8rem", color: "#e4e4e7" }}>
+                                      <Check size={13} color="#4ade80" />
+                                      <span>{srv}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* Requirements */}
+                            {pkg.requirements && (
+                              <div style={{ background: "#1c1c1c", border: "1px solid #2a2a2a", borderRadius: "6px", padding: "8px 10px", marginBottom: "14px", fontSize: "0.8rem", color: "#9ca3af" }}>
+                                <strong style={{ color: "#ffc107" }}>Rider: </strong>
+                                {pkg.requirements}
+                              </div>
+                            )}
+
+                            {/* Participating artists */}
+                            {pkg.participating_members && pkg.participating_members.length > 0 && (
+                              <div style={{ borderTop: "1px solid #242424", paddingTop: "10px", marginTop: "10px" }}>
+                                <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "#888", marginBottom: "6px" }}>
+                                  Performing Artists ({pkg.participating_members.length}):
+                                </div>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                                  {pkg.participating_members.map((m) => (
+                                    <span
+                                      key={m.id || m.artist_id}
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "5px",
+                                        background: "#202020",
+                                        border: "1px solid #333",
+                                        borderRadius: "14px",
+                                        padding: "2px 8px 2px 4px",
+                                        fontSize: "0.75rem",
+                                        color: "#f3f4f6",
+                                      }}
+                                    >
+                                      {m.profile_image ? (
+                                        <img src={m.profile_image} alt={m.stage_name} style={{ width: "16px", height: "16px", borderRadius: "50%", objectFit: "cover" }} />
+                                      ) : (
+                                        <div style={{ width: "16px", height: "16px", borderRadius: "50%", background: "#333", color: "#FF5722", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.6rem", fontWeight: 700 }}>
+                                          {m.stage_name?.charAt(0).toUpperCase()}
+                                        </div>
+                                      )}
+                                      <span>{m.stage_name}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Owner Actions */}
+                          {teamDetail.is_owner && (
+                            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "8px", borderTop: "1px solid #242424", paddingTop: "12px", marginTop: "16px" }}>
+                              <button
+                                type="button"
+                                className="collab-portfolio-btn-icon"
+                                title={pkg.is_active ? "Deactivate (Hide from public)" : "Activate (Show on public)"}
+                                onClick={() => handleTogglePackageStatus(pkg)}
+                              >
+                                {pkg.is_active ? <EyeOff size={15} /> : <Eye size={15} />}
+                              </button>
+
+                              <button
+                                type="button"
+                                className="collab-btn-outline"
+                                style={{ padding: "5px 12px", fontSize: "0.8rem" }}
+                                onClick={() => handleOpenEditPackage(pkg)}
+                              >
+                                Edit
+                              </button>
+
+                              <button
+                                type="button"
+                                className="collab-portfolio-btn-icon delete"
+                                title="Delete package"
+                                onClick={() => handleDeletePackage(pkg.id)}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* TAB CONTENT 4: TEAM BOOKINGS (PHASE 6) */}
               {teamViewTab === "bookings" && (
                 <div className="collab-team-detail-sections">
@@ -1716,11 +2130,11 @@ export default function ArtistCollaborationTab({
                                     </span>
                                   </div>
                                   <div style={{ color: "#FF5722", fontSize: "0.88rem", marginTop: "4px", fontWeight: 600 }}>
-                                    Package: {b.package_snapshot?.name || "Custom Package"} (₹{Number(b.package_snapshot?.price || 0).toLocaleString("en-IN")})
+                                    Package: {b.package?.name || b.package_snapshot?.name || "Custom Package"} (₹{Number(b.package?.price ?? b.package_snapshot?.price ?? 0).toLocaleString("en-IN")})
                                   </div>
                                 </div>
 
-                                {b.is_owner && b.status === "pending_owner_review" && (
+                                {b.permissions?.can_owner_approve && b.status === "pending_owner_review" && (
                                   <div style={{ display: "flex", gap: "8px" }}>
                                     <button
                                       type="button"
@@ -1745,15 +2159,15 @@ export default function ArtistCollaborationTab({
                               </div>
 
                               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px", background: "#141414", padding: "12px", borderRadius: "8px", fontSize: "0.84rem", color: "#ccc", marginBottom: "14px" }}>
-                                <div><strong style={{ color: "#888" }}>Date:</strong> {b.event_date ? new Date(b.event_date).toLocaleDateString("en-IN", { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : "N/A"}</div>
-                                <div><strong style={{ color: "#888" }}>Location:</strong> {b.event_location || "N/A"}</div>
-                                <div><strong style={{ color: "#888" }}>Duration:</strong> {b.performance_duration ? `${b.performance_duration} min` : "N/A"}</div>
-                                <div><strong style={{ color: "#888" }}>Customer:</strong> {b.customer_name || "Client"} {b.contact_phone ? `(${b.contact_phone})` : ""}</div>
+                                <div><strong style={{ color: "#888" }}>Date:</strong> {b.event?.date_display || (b.event?.date ? new Date(b.event.date).toLocaleDateString("en-IN", { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : (b.event_date ? new Date(b.event_date).toLocaleDateString("en-IN", { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : "N/A"))}</div>
+                                <div><strong style={{ color: "#888" }}>Location:</strong> {b.event?.venue_name ? `${b.event.venue_name}, ${b.event?.city || b.event?.location}` : (b.event?.location || b.event_location || "N/A")}</div>
+                                <div><strong style={{ color: "#888" }}>Duration:</strong> {b.event?.performance_duration || b.package?.duration_display || (b.performance_duration ? `${b.performance_duration} min` : "N/A")}</div>
+                                <div><strong style={{ color: "#888" }}>Customer:</strong> {b.customer?.full_name || b.customer?.username || b.customer_name || "Client"} {b.customer?.phone || b.contact_phone ? `(${b.customer?.phone || b.contact_phone})` : ""}</div>
                               </div>
 
-                              {b.additional_requirements && (
+                              {(b.event?.additional_requirements || b.additional_requirements) && (
                                 <div style={{ fontSize: "0.83rem", color: "#9ca3af", marginBottom: "12px", background: "#1e1e1e", padding: "8px 12px", borderRadius: "6px" }}>
-                                  <strong style={{ color: "#fff" }}>Client Notes:</strong> {b.additional_requirements}
+                                  <strong style={{ color: "#fff" }}>Client Notes:</strong> {b.event?.additional_requirements || b.additional_requirements}
                                 </div>
                               )}
 
@@ -1778,8 +2192,8 @@ export default function ArtistCollaborationTab({
                                           border: `1px solid ${m.status === "accepted" ? "rgba(16, 185, 129, 0.4)" : m.status === "declined" ? "rgba(239, 68, 68, 0.4)" : "#333"}`,
                                         }}
                                       >
-                                        <span style={{ color: "#fff", fontWeight: 600 }}>{m.artist_name}</span>
-                                        {m.is_owner && <span style={{ color: "#FF5722", fontSize: "0.7rem" }}>(Owner)</span>}
+                                        <span style={{ color: "#fff", fontWeight: 600 }}>{m.stage_name || m.artist_name}</span>
+                                        {(m.is_owner || (b.team && m.artist_id === b.team.owner_id)) && <span style={{ color: "#FF5722", fontSize: "0.7rem" }}>(Owner)</span>}
                                         <span
                                           style={{
                                             color: m.status === "accepted" ? "#10b981" : m.status === "declined" ? "#ef4444" : "#f59e0b",
@@ -2128,7 +2542,7 @@ export default function ArtistCollaborationTab({
                       <div>
                         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                           <h3 style={{ margin: 0, color: "#fff", fontSize: "1.1rem" }}>
-                            {c.event_type} • {c.team_name}
+                            {c.booking?.event?.type || c.event_type} • {c.booking?.team?.name || c.team_name}
                           </h3>
                           <span
                             style={{
@@ -2145,7 +2559,7 @@ export default function ArtistCollaborationTab({
                           </span>
                         </div>
                         <div style={{ color: "#FF5722", fontSize: "0.9rem", marginTop: "4px", fontWeight: 600 }}>
-                          Package: {c.package_name}
+                          Package: {c.booking?.package?.name || c.package_name}
                         </div>
                       </div>
 
@@ -2174,15 +2588,15 @@ export default function ArtistCollaborationTab({
                     </div>
 
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px", background: "#141414", padding: "14px", borderRadius: "8px", fontSize: "0.85rem", color: "#ccc", marginBottom: "12px" }}>
-                      <div><strong style={{ color: "#888" }}>Date:</strong> {c.event_date ? new Date(c.event_date).toLocaleDateString("en-IN", { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : "N/A"}</div>
-                      <div><strong style={{ color: "#888" }}>Venue / Location:</strong> {c.event_location || "N/A"}</div>
-                      <div><strong style={{ color: "#888" }}>Starting Price:</strong> ₹{Number(c.package_price || 0).toLocaleString("en-IN")}</div>
-                      <div><strong style={{ color: "#888" }}>Overall Booking Status:</strong> <span style={{ textTransform: "capitalize", color: "#FF5722" }}>{c.booking_status?.replace(/_/g, " ")}</span></div>
+                      <div><strong style={{ color: "#888" }}>Date:</strong> {c.booking?.event?.date_display || (c.booking?.event?.date ? new Date(c.booking.event.date).toLocaleDateString("en-IN", { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : (c.event_date ? new Date(c.event_date).toLocaleDateString("en-IN", { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : "N/A"))}</div>
+                      <div><strong style={{ color: "#888" }}>Venue / Location:</strong> {c.booking?.event?.venue_name ? `${c.booking.event.venue_name}, ${c.booking.event?.city || c.booking.event?.location}` : (c.booking?.event?.location || c.event_location || "N/A")}</div>
+                      <div><strong style={{ color: "#888" }}>Starting Price:</strong> ₹{Number(c.booking?.package?.price ?? c.package_price ?? 0).toLocaleString("en-IN")}</div>
+                      <div><strong style={{ color: "#888" }}>Overall Booking Status:</strong> <span style={{ textTransform: "capitalize", color: "#FF5722" }}>{(c.booking?.status_display || c.booking?.status || c.booking_status || "").replace(/_/g, " ")}</span></div>
                     </div>
 
-                    {c.additional_requirements && (
+                    {(c.booking?.event?.additional_requirements || c.booking?.event?.customer_message || c.additional_requirements) && (
                       <div style={{ fontSize: "0.84rem", color: "#a1a1aa", background: "#1f1f1f", padding: "10px 14px", borderRadius: "6px" }}>
-                        <strong style={{ color: "#fff" }}>Client Notes:</strong> {c.additional_requirements}
+                        <strong style={{ color: "#fff" }}>Client Notes:</strong> {c.booking?.event?.additional_requirements || c.booking?.event?.customer_message || c.additional_requirements}
                       </div>
                     )}
                   </div>
@@ -3217,9 +3631,9 @@ export default function ArtistCollaborationTab({
               )}
 
               <div style={{ background: "#161616", padding: "12px", borderRadius: "8px", marginBottom: "16px", fontSize: "0.85rem", border: "1px solid #282828" }}>
-                <div><strong>Event:</strong> {bookingResponseDialog.booking?.event_type}</div>
-                <div><strong>Client:</strong> {bookingResponseDialog.booking?.customer_name}</div>
-                <div><strong>Date:</strong> {bookingResponseDialog.booking?.event_date ? new Date(bookingResponseDialog.booking.event_date).toLocaleDateString() : "N/A"}</div>
+                <div><strong>Event:</strong> {bookingResponseDialog.booking?.event?.type || bookingResponseDialog.booking?.event_type}</div>
+                <div><strong>Client:</strong> {bookingResponseDialog.booking?.customer?.full_name || bookingResponseDialog.booking?.customer?.username || bookingResponseDialog.booking?.customer_name || "Client"}</div>
+                <div><strong>Date:</strong> {bookingResponseDialog.booking?.event?.date_display || (bookingResponseDialog.booking?.event?.date ? new Date(bookingResponseDialog.booking.event.date).toLocaleDateString("en-IN", { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : (bookingResponseDialog.booking?.event_date ? new Date(bookingResponseDialog.booking.event_date).toLocaleDateString("en-IN") : "N/A"))}</div>
               </div>
 
               <div className="collab-form-group">
@@ -3336,6 +3750,250 @@ export default function ArtistCollaborationTab({
                 {confirmationResponding ? "Processing..." : confirmationResponseDialog.action === "accept" ? "Confirm Accept" : "Confirm Decline"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL: CREATE / EDIT TEAM PACKAGE (Phase 5B)
+          ===================================================================== */}
+      {showPackageModal && (
+        <div
+          className="collab-coverage-modal-backdrop"
+          onClick={() => setShowPackageModal(false)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="collab-modal-box"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "600px", maxHeight: "90vh", overflowY: "auto" }}
+          >
+            <div className="collab-modal-header">
+              <div className="collab-modal-title">
+                <Package size={20} color="#ff5722" />
+                <span>{editingPackage ? "Edit Performance Package" : "Create Performance Package"}</span>
+              </div>
+              <button
+                type="button"
+                className="collab-modal-close"
+                onClick={() => setShowPackageModal(false)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {packageError && (
+              <div
+                style={{
+                  background: "rgba(239, 68, 68, 0.15)",
+                  border: "1px solid rgba(239, 68, 68, 0.4)",
+                  color: "#f87171",
+                  padding: "10px 14px",
+                  borderRadius: "8px",
+                  fontSize: "0.85rem",
+                  marginBottom: "14px",
+                }}
+              >
+                {packageError}
+              </div>
+            )}
+
+            <form onSubmit={handleSavePackage} className="collab-form">
+              {/* Package Name */}
+              <div className="collab-form-group">
+                <label className="collab-label">Package Name *</label>
+                <input
+                  type="text"
+                  className="collab-input"
+                  placeholder="e.g., Acoustic Duo Live Set, Wedding Headline Act"
+                  value={packageForm.name}
+                  onChange={(e) => setPackageForm({ ...packageForm, name: e.target.value })}
+                  maxLength={150}
+                  required
+                />
+              </div>
+
+              {/* Description */}
+              <div className="collab-form-group">
+                <label className="collab-label">Description</label>
+                <textarea
+                  className="collab-textarea"
+                  rows={3}
+                  placeholder="Describe what audience experience to expect, vibe, repertoire..."
+                  value={packageForm.description}
+                  onChange={(e) => setPackageForm({ ...packageForm, description: e.target.value })}
+                />
+              </div>
+
+              {/* Price and Duration */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
+                <div className="collab-form-group">
+                  <label className="collab-label">Starting Price (₹) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    className="collab-input"
+                    placeholder="e.g., 25000"
+                    value={packageForm.starting_price}
+                    onChange={(e) => setPackageForm({ ...packageForm, starting_price: e.target.value })}
+                    required
+                  />
+                </div>
+
+                <div className="collab-form-group">
+                  <label className="collab-label">Duration (Minutes) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="5"
+                    className="collab-input"
+                    placeholder="e.g., 60, 90, 120"
+                    value={packageForm.duration_minutes}
+                    onChange={(e) => setPackageForm({ ...packageForm, duration_minutes: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+
+              {/* Category */}
+              <div className="collab-form-group">
+                <label className="collab-label">Performance Category</label>
+                <select
+                  className="collab-input"
+                  value={packageForm.category}
+                  onChange={(e) => setPackageForm({ ...packageForm, category: e.target.value })}
+                >
+                  {teamCategories.length > 0 ? (
+                    teamCategories.map((c) => (
+                      <option key={c.id || c.name} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))
+                  ) : (
+                    CATEGORIES.filter((c) => c !== "All Categories").map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              {/* Included Services */}
+              <div className="collab-form-group">
+                <label className="collab-label">
+                  What's Included <span style={{ color: "#888", fontWeight: 400 }}>(One feature per line)</span>
+                </label>
+                <textarea
+                  className="collab-textarea"
+                  rows={3}
+                  placeholder={"Full band live performance (90 mins)\nProfessional sound check\nCustom setlist request (2 songs)\nBasic PA sound monitor"}
+                  value={packageForm.included_services_text}
+                  onChange={(e) => setPackageForm({ ...packageForm, included_services_text: e.target.value })}
+                />
+              </div>
+
+              {/* Stage Rider / Requirements */}
+              <div className="collab-form-group">
+                <label className="collab-label">
+                  Stage Rider / Technical Requirements <span style={{ color: "#888", fontWeight: 400 }}>(Optional)</span>
+                </label>
+                <textarea
+                  className="collab-textarea"
+                  rows={2}
+                  placeholder="e.g., Minimum 12x8 ft stage, 2 vocal mics with boom stands, clean 230V power socket"
+                  value={packageForm.requirements}
+                  onChange={(e) => setPackageForm({ ...packageForm, requirements: e.target.value })}
+                />
+              </div>
+
+              {/* Participating Active Members Selection */}
+              <div className="collab-form-group">
+                <label className="collab-label">
+                  Select Participating Members * <span style={{ color: "#888", fontWeight: 400 }}>(Active team members only)</span>
+                </label>
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", background: "#121212", border: "1px solid #282828", borderRadius: "8px", padding: "12px" }}>
+                  {(teamDetail?.active_members || []).map((m) => {
+                    const artistId = m.artist_id || m.id;
+                    const isSelected = packageForm.participating_member_ids.includes(artistId);
+                    return (
+                      <label
+                        key={artistId}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          cursor: "pointer",
+                          color: "#fff",
+                          fontSize: "0.88rem",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleParticipatingMember(artistId)}
+                          style={{ accentColor: "#FF5722", width: "16px", height: "16px" }}
+                        />
+                        <span>{m.stage_name}</span>
+                        {m.role === "owner" && (
+                          <span style={{ fontSize: "0.72rem", color: "#FF5722", background: "rgba(255, 87, 34, 0.15)", padding: "1px 6px", borderRadius: "4px" }}>
+                            Owner
+                          </span>
+                        )}
+                        <span style={{ fontSize: "0.78rem", color: "#888" }}>
+                          ({m.category_name || "Performer"})
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Active Toggle */}
+              <div className="collab-form-group" style={{ marginBottom: "20px" }}>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    cursor: "pointer",
+                    color: "#ddd",
+                    fontSize: "0.88rem",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={packageForm.is_active}
+                    onChange={(e) => setPackageForm((prev) => ({ ...prev, is_active: e.target.checked }))}
+                    style={{ accentColor: "#FF5722", width: "16px", height: "16px" }}
+                  />
+                  <span>Active & Visible on Public Team Profile</span>
+                </label>
+                <span style={{ fontSize: "0.75rem", color: "#888", display: "block", marginTop: "4px" }}>
+                  When unchecked, the package is saved as draft and will not be displayed on the public team page.
+                </span>
+              </div>
+
+              {/* Submit Buttons */}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", borderTop: "1px solid #282828", paddingTop: "14px" }}>
+                <button
+                  type="button"
+                  className="collab-btn-secondary"
+                  onClick={() => setShowPackageModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="collab-btn-primary"
+                  disabled={packageSubmitting}
+                >
+                  {packageSubmitting ? "Saving..." : editingPackage ? "Save Changes" : "Create Package"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

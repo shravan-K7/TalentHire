@@ -1447,6 +1447,18 @@ export async function fetchArtistCandidateSuggestions(query = "", teamId = null)
 // Collaboration Team Booking & Payments APIs (Phase 6)
 // ==============================================================================
 
+export async function fetchTeamPackageAvailability(teamId, packageId, month) {
+    const response = await fetch(`/api/teams/${teamId}/packages/${packageId}/availability/?month=${encodeURIComponent(month)}`, {
+        method: "GET",
+        credentials: "include",
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw new Error(data.error || "Failed to fetch team package availability.");
+    }
+    return data;
+}
+
 export async function createTeamBooking(teamId, packageId, payload) {
     const token = await getCsrfToken();
     const response = await fetch(`/api/teams/${teamId}/packages/${packageId}/book/`, {

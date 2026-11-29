@@ -81,6 +81,7 @@ urlpatterns = [
     path("artist/teams/<int:team_id>/packages/<int:package_id>/", views.artist_team_package_detail_view, name="artist_team_package_detail"),
     path("teams/", views.public_teams_list_view, name="public_teams_list"),
     path("teams/<int:team_id>/", views.public_team_detail_view, name="public_team_detail"),
+    path("teams/<int:team_id>/packages/<int:package_id>/availability/", views.public_team_package_availability_view, name="public_team_package_availability"),
     path("teams/<int:team_id>/packages/<int:package_id>/book/", views.customer_create_team_booking_view, name="customer_create_team_booking"),
 
     path("customer/team-bookings/", views.customer_team_bookings_list_view, name="customer_team_bookings_list"),

@@ -12,6 +12,7 @@ import ArtistRegistration from "./components/ArtistRegistration";
 import CustomerDashboard from "./pages/CustomerDashboard";
 import ArtistDashboard from "./pages/ArtistDashboard";
 import BookingPage from "./pages/BookingPage";
+import TeamBookingPage from "./pages/TeamBookingPage";
 import AdminDashboard from "./pages/AdminDashboard";
 import AboutUs from "./pages/AboutUs";
 import TeamDetails from "./pages/TeamDetails";
@@ -237,6 +238,12 @@ function App() {
   const matchBookArtist = pathWithoutQuery.match(/^\/(?:book-artist|booking)(?:\/(\d+))?$/);
   const isBookingRoute = Boolean(matchBookArtist);
 
+  // Extract team booking route /book-team/:teamId/package/:packageId
+  const matchBookTeam = pathWithoutQuery.match(/^\/book-team\/(\d+)\/package\/(\d+)\/?$/);
+  const isTeamBookingRoute = Boolean(matchBookTeam);
+  const bookTeamId = matchBookTeam ? matchBookTeam[1] : null;
+  const bookTeamPackageId = matchBookTeam ? matchBookTeam[2] : null;
+
   let bookArtistId = null;
   if (isBookingRoute) {
     if (matchBookArtist[1]) {
@@ -315,16 +322,16 @@ function App() {
 
   // Automatically redirect unauthenticated users visiting protected booking page to /login
   useEffect(() => {
-    if (!checking && !user && isBookingRoute) {
+    if (!checking && !user && (isBookingRoute || isTeamBookingRoute)) {
       queueMicrotask(() => navigate(`/login?redirect=${encodeURIComponent(currentPath)}`));
     }
-  }, [checking, user, isBookingRoute, navigate, currentPath]);
+  }, [checking, user, isBookingRoute, isTeamBookingRoute, navigate, currentPath]);
 
   useEffect(() => {
-    if (!checking && user && isBookingRoute && (user.role === "artist" || user.is_artist)) {
+    if (!checking && user && (isBookingRoute || isTeamBookingRoute) && (user.role === "artist" || user.is_artist)) {
       queueMicrotask(() => navigate("/artists"));
     }
-  }, [checking, user, isBookingRoute, navigate]);
+  }, [checking, user, isBookingRoute, isTeamBookingRoute, navigate]);
 
   return (
     <>
@@ -450,6 +457,25 @@ function App() {
         ) : (
           <BookingPage
             artistId={bookArtistId}
+            user={user}
+            onLogout={handleRequestLogout}
+            navigate={navigate}
+            checking={checking}
+          />
+        )
+      ) : isTeamBookingRoute ? (
+        checking ? (
+          <LoadingScreen message="Loading team booking details..." />
+        ) : !user ? (
+          <LoadingScreen message="Redirecting to sign in..." />
+        ) : (user.role === "artist" || user.is_artist) ? (
+          <main style={{ minHeight: "100vh", padding: "40px 20px", background: "#181818", color: "#F7F7F7", textAlign: "center" }}>
+            <p role="status">Artist accounts cannot book collaboration teams. Only customer accounts can make bookings.</p>
+          </main>
+        ) : (
+          <TeamBookingPage
+            teamId={bookTeamId}
+            packageId={bookTeamPackageId}
             user={user}
             onLogout={handleRequestLogout}
             navigate={navigate}

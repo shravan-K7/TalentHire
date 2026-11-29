@@ -1272,11 +1272,13 @@ def is_artist_date_occupied(artist, calendar_date, exclude_booking_id=None, excl
                 TeamBooking.Status.CONFIRMED,
                 TeamBooking.Status.COMPLETED,
                 TeamBooking.Status.AWAITING_PAYMENT,
+                TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
             ],
             event_date__gte=day_start - timedelta(days=1),
             event_date__lt=day_end + timedelta(days=1),
         )
         .select_related("team", "payment")
+        .prefetch_related("member_confirmations")
     )
     if exclude_team_booking_id:
         team_bookings_qs = team_bookings_qs.exclude(id=exclude_team_booking_id)
@@ -1291,6 +1293,14 @@ def is_artist_date_occupied(artist, calendar_date, exclude_booking_id=None, excl
             if tb.status == TeamBooking.Status.AWAITING_PAYMENT:
                 if tb.payment_deadline and tb.payment_deadline > now_tz:
                     return True, f"an active team reservation ({tb.team.name}) is awaiting payment for this date.", tb
+            if tb.status == TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS:
+                if tb.member_confirmation_deadline and tb.member_confirmation_deadline > now_tz:
+                    artist_conf = next(
+                        (c for c in tb.member_confirmations.all() if c.artist_id == artist.id),
+                        None,
+                    )
+                    if artist_conf and artist_conf.status == "accepted":
+                        return True, f"an active team reservation ({tb.team.name}) with your accepted confirmation occupies this date.", tb
 
     return False, "", None
 
@@ -1329,6 +1339,7 @@ def get_occupied_artist_ids_for_date(calendar_date):
                 TeamBooking.Status.CONFIRMED,
                 TeamBooking.Status.COMPLETED,
                 TeamBooking.Status.AWAITING_PAYMENT,
+                TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
             ],
             event_date__gte=day_start - timedelta(days=1),
             event_date__lt=day_end + timedelta(days=1),
@@ -1763,24 +1774,150 @@ def artist_detail_view(request, artist_id):
     return JsonResponse({"artist": data})
 
 
+def get_artist_unavailable_dates_for_month(artist, year, month, user=None):
+    """
+    Shared calendar availability helper for both individual and team bookings.
+    Returns (unavailable_dates_set, customer_bookings_list) for the given artist and month
+    in Asia/Kolkata timezone.
+
+    Combines:
+      - Manual blocks (ArtistAvailability records where is_available=False)
+      - Individual bookings (COMPLETED, paid ACCEPTED, or ACCEPTED within 24h payment window)
+      - Team bookings (COMPLETED, CONFIRMED, AWAITING_PAYMENT within payment_deadline,
+        or PENDING_MEMBER_CONFIRMATIONS within member_confirmation_deadline where artist accepted)
+      - Customer's own active individual bookings (if user is authenticated)
+    """
+    from datetime import date, datetime, timedelta
+    import calendar
+    from zoneinfo import ZoneInfo
+    from .models import TeamBooking
+
+    kolkata_tz = ZoneInfo("Asia/Kolkata")
+    now_tz = timezone.now()
+
+    last_day = calendar.monthrange(year, month)[1]
+    start_date = date(year, month, 1)
+    end_date = date(year, month, last_day)
+
+    start_dt = datetime(year, month, 1, 0, 0, 0, tzinfo=kolkata_tz)
+    if month == 12:
+        next_month_dt = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=kolkata_tz)
+    else:
+        next_month_dt = datetime(year, month + 1, 1, 0, 0, 0, tzinfo=kolkata_tz)
+
+    # Reconcile expired individual & team reservations for this artist
+    try:
+        check_and_expire_reservations(artist=artist)
+    except Exception as ex:
+        logger.warning("Error checking individual reservation expiry in availability: %s", ex)
+    try:
+        check_and_expire_team_reservations(artist=artist)
+    except Exception as ex:
+        logger.warning("Error checking team reservation expiry in availability: %s", ex)
+
+    unavailable_dates = set()
+    customer_bookings = []
+
+    # 1. Manually blocked dates
+    manual_blocks = ArtistAvailability.objects.filter(
+        artist=artist,
+        is_available=False,
+        date__gte=start_date,
+        date__lte=end_date,
+    )
+    for block in manual_blocks:
+        unavailable_dates.add(block.date.isoformat())
+
+    # 2. Individual Bookings (Accepted reservations or Completed shows)
+    bookings = (
+        Booking.objects.filter(
+            artist=artist,
+            status__in=[Booking.Status.ACCEPTED, Booking.Status.COMPLETED],
+            event_date__gte=start_dt - timedelta(days=1),
+            event_date__lt=next_month_dt + timedelta(days=1),
+        )
+        .select_related("payment")
+    )
+
+    for booking in bookings:
+        b_ist_date = timezone.localtime(booking.event_date, timezone=kolkata_tz).date()
+        if b_ist_date.year == year and b_ist_date.month == month:
+            if booking.status == Booking.Status.COMPLETED:
+                unavailable_dates.add(b_ist_date.isoformat())
+            elif booking.status == Booking.Status.ACCEPTED:
+                payment = getattr(booking, "payment", None)
+                if payment and payment.status == Payment.Status.SUCCESS:
+                    unavailable_dates.add(b_ist_date.isoformat())
+                else:
+                    accepted_at = getattr(booking, "accepted_at", None)
+                    if not accepted_at and payment:
+                        accepted_at = payment.updated_at
+                    if not accepted_at:
+                        accepted_at = booking.created_at
+                    if accepted_at + timedelta(hours=24) > now_tz:
+                        unavailable_dates.add(b_ist_date.isoformat())
+
+    # 3. Team Bookings where this artist is a participating member
+    team_bookings = (
+        TeamBooking.objects.filter(
+            participating_members=artist,
+            status__in=[
+                TeamBooking.Status.CONFIRMED,
+                TeamBooking.Status.COMPLETED,
+                TeamBooking.Status.AWAITING_PAYMENT,
+                TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
+            ],
+            event_date__gte=start_dt - timedelta(days=1),
+            event_date__lt=next_month_dt + timedelta(days=1),
+        )
+        .prefetch_related("member_confirmations")
+    )
+    for tb in team_bookings:
+        tb_ist_date = timezone.localtime(tb.event_date, timezone=kolkata_tz).date()
+        if tb_ist_date.year == year and tb_ist_date.month == month:
+            if tb.status in [TeamBooking.Status.COMPLETED, TeamBooking.Status.CONFIRMED]:
+                unavailable_dates.add(tb_ist_date.isoformat())
+            elif tb.status == TeamBooking.Status.AWAITING_PAYMENT:
+                if tb.payment_deadline and tb.payment_deadline > now_tz:
+                    unavailable_dates.add(tb_ist_date.isoformat())
+            elif tb.status == TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS:
+                if tb.member_confirmation_deadline and tb.member_confirmation_deadline > now_tz:
+                    artist_conf = next(
+                        (c for c in tb.member_confirmations.all() if c.artist_id == artist.id),
+                        None,
+                    )
+                    if artist_conf and artist_conf.status == "accepted":
+                        unavailable_dates.add(tb_ist_date.isoformat())
+
+    # 4. If authenticated customer, identify dates where customer already has active individual bookings
+    if user and getattr(user, "is_authenticated", False):
+        cb_qs = Booking.objects.filter(
+            artist=artist,
+            customer=user,
+            status__in=[Booking.Status.PENDING, Booking.Status.ACCEPTED],
+            event_date__gte=start_dt - timedelta(days=1),
+            event_date__lt=next_month_dt + timedelta(days=1),
+        )
+        for cb in cb_qs:
+            cb_ist_date = timezone.localtime(cb.event_date, timezone=kolkata_tz).date()
+            if cb_ist_date.year == year and cb_ist_date.month == month:
+                customer_bookings.append({
+                    "id": cb.id,
+                    "date": cb_ist_date.isoformat(),
+                    "status": cb.status,
+                })
+                unavailable_dates.add(cb_ist_date.isoformat())
+
+    return unavailable_dates, customer_bookings
+
+
 @require_GET
 def artist_public_availability_view(request, artist_id):
     """
     Public endpoint: GET /api/artists/<artist_id>/availability/?month=YYYY-MM
     Returns unavailable calendar dates for the requested artist and month.
-
-    Combines:
-      - Manual blocks (ArtistAvailability records where is_available=False)
-      - Confirmed/completed bookings (Booking status COMPLETED)
-      - Paid accepted bookings (Booking status ACCEPTED, Payment status SUCCESS)
-      - Active accepted reservations (Booking status ACCEPTED, within 24h of acceptance)
-
-    Guarantees:
-      - Publicly accessible GET endpoint.
-      - Uses Asia/Kolkata timezone to avoid date-shifting anomalies.
-      - Excludes ordinary pending requests (pending requests do not reserve the date).
-      - Excludes expired unpaid reservations (releases the date after 24 hours).
-      - Zero customer PII leakage (no names, phones, emails, amounts, or Razorpay IDs).
+    Uses shared get_artist_unavailable_dates_for_month() covering manual blocks,
+    individual bookings, and active team bookings.
     """
     artist = ArtistProfile.objects.filter(id=artist_id, is_active=True).first()
     if not artist:
@@ -1803,100 +1940,123 @@ def artist_public_availability_view(request, artist_id):
     year = int(match.group(1))
     month = int(match.group(2))
 
-    from datetime import date, datetime, timedelta
-    import calendar
-    from zoneinfo import ZoneInfo
-
-    kolkata_tz = ZoneInfo("Asia/Kolkata")
-    now_tz = timezone.now()
-
-    last_day = calendar.monthrange(year, month)[1]
-    start_date = date(year, month, 1)
-    end_date = date(year, month, last_day)
-
-    start_dt = datetime(year, month, 1, 0, 0, 0, tzinfo=kolkata_tz)
-    if month == 12:
-        next_month_dt = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=kolkata_tz)
-    else:
-        next_month_dt = datetime(year, month + 1, 1, 0, 0, 0, tzinfo=kolkata_tz)
-
-    # Reconcile expired reservations for this artist so stale reservations are released
-    try:
-        check_and_expire_reservations(artist=artist)
-    except Exception as ex:
-        logger.warning("Error checking reservation expiry in availability view: %s", ex)
-
-    unavailable_dates = set()
-    customer_bookings = []
-
-    # 1. Manually blocked dates
-    manual_blocks = ArtistAvailability.objects.filter(
-        artist=artist,
-        is_available=False,
-        date__gte=start_date,
-        date__lte=end_date,
+    unavailable_dates, customer_bookings = get_artist_unavailable_dates_for_month(
+        artist, year, month, user=request.user
     )
-    for block in manual_blocks:
-        unavailable_dates.add(block.date.isoformat())
-
-    # 2. Bookings (Accepted reservations or Completed shows)
-    # Range query on event_date with buffer to capture any Asia/Kolkata timezone boundary cases
-    bookings = (
-        Booking.objects.filter(
-            artist=artist,
-            status__in=[Booking.Status.ACCEPTED, Booking.Status.COMPLETED],
-            event_date__gte=start_dt - timedelta(days=1),
-            event_date__lt=next_month_dt + timedelta(days=1),
-        )
-        .select_related("payment")
-    )
-
-    for booking in bookings:
-        b_ist_date = timezone.localtime(booking.event_date, timezone=kolkata_tz).date()
-        if b_ist_date.year == year and b_ist_date.month == month:
-            if booking.status == Booking.Status.COMPLETED:
-                unavailable_dates.add(b_ist_date.isoformat())
-            elif booking.status == Booking.Status.ACCEPTED:
-                payment = getattr(booking, "payment", None)
-                if payment and payment.status == Payment.Status.SUCCESS:
-                    unavailable_dates.add(b_ist_date.isoformat())
-                else:
-                    # Check 24-hour payment reservation expiry window
-                    accepted_at = getattr(booking, "accepted_at", None)
-                    if not accepted_at and payment:
-                        accepted_at = payment.updated_at
-                    if not accepted_at:
-                        accepted_at = booking.created_at
-
-                    if accepted_at + timedelta(hours=24) > now_tz:
-                        unavailable_dates.add(b_ist_date.isoformat())
-                    # Expired unpaid reservations do not block the date
-
-    # 3. If authenticated customer, identify dates where customer already has active bookings
-    if request.user.is_authenticated:
-        cb_qs = Booking.objects.filter(
-            artist=artist,
-            customer=request.user,
-            status__in=[Booking.Status.PENDING, Booking.Status.ACCEPTED],
-            event_date__gte=start_dt - timedelta(days=1),
-            event_date__lt=next_month_dt + timedelta(days=1),
-        )
-        for cb in cb_qs:
-            cb_ist_date = timezone.localtime(cb.event_date, timezone=kolkata_tz).date()
-            if cb_ist_date.year == year and cb_ist_date.month == month:
-                customer_bookings.append({
-                    "id": cb.id,
-                    "date": cb_ist_date.isoformat(),
-                    "status": cb.status,
-                })
-                # Add to unavailable dates so the date picker blocks duplicate selection
-                unavailable_dates.add(cb_ist_date.isoformat())
 
     return JsonResponse(
         {
             "artist_id": artist.id,
             "month": month_str,
             "unavailable_dates": sorted(list(unavailable_dates)),
+            "customer_bookings": customer_bookings,
+        },
+        status=200,
+    )
+
+
+@require_GET
+def public_team_package_availability_view(request, team_id, package_id):
+    """
+    Public endpoint: GET /api/teams/<team_id>/packages/<package_id>/availability/?month=YYYY-MM
+    Returns unavailable calendar dates across ALL participating artists of the selected package
+    using the shared individual/team availability rules.
+    A date is unavailable if ANY participating artist has a blocking manual block,
+    individual booking, or active team booking.
+    """
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from .models import CollaborationTeam, CollaborationTeamMember, CollaborationPackage, TeamBooking
+
+    team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
+    if not team:
+        return JsonResponse({"error": "Collaboration team not found."}, status=404)
+
+    is_owner_or_member = False
+    if request.user.is_authenticated:
+        caller_artist = getattr(request.user, "artist_profile", None)
+        if caller_artist:
+            is_owner_or_member = (
+                team.owner_id == caller_artist.id
+                or CollaborationTeamMember.objects.filter(
+                    team=team, artist=caller_artist, status=CollaborationTeamMember.Status.ACTIVE
+                ).exists()
+            )
+
+    if not team.is_publicly_visible and not is_owner_or_member:
+        return JsonResponse({"error": "This collaboration team's profile is set to private."}, status=404)
+
+    pkg = (
+        CollaborationPackage.objects.filter(id=package_id, team=team, is_active=True)
+        .prefetch_related("participating_members")
+        .first()
+    )
+    if not pkg:
+        return JsonResponse({"error": "Performance package not found or is inactive."}, status=404)
+
+    month_str = request.GET.get("month", "").strip()
+    if not month_str:
+        return JsonResponse(
+            {"error": "Query parameter 'month' is required in YYYY-MM format."},
+            status=400,
+        )
+
+    match = re.match(r"^(\d{4})-(0[1-9]|1[0-2])$", month_str)
+    if not match:
+        return JsonResponse(
+            {"error": "Invalid month format. Expected YYYY-MM (e.g. 2026-12)."},
+            status=400,
+        )
+
+    year = int(match.group(1))
+    month = int(match.group(2))
+
+    participating_artists = list(pkg.participating_members.filter(is_active=True))
+    combined_unavailable = set()
+
+    for art in participating_artists:
+        art_unavailable, _ = get_artist_unavailable_dates_for_month(art, year, month, user=None)
+        combined_unavailable.update(art_unavailable)
+
+    # If authenticated customer, also block dates where they already have an active team booking for this package
+    customer_bookings = []
+    if request.user.is_authenticated:
+        kolkata_tz = ZoneInfo("Asia/Kolkata")
+        start_dt = datetime(year, month, 1, 0, 0, 0, tzinfo=kolkata_tz)
+        if month == 12:
+            next_month_dt = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=kolkata_tz)
+        else:
+            next_month_dt = datetime(year, month + 1, 1, 0, 0, 0, tzinfo=kolkata_tz)
+
+        active_tb_qs = TeamBooking.objects.filter(
+            customer=request.user,
+            package=pkg,
+            status__in=[
+                TeamBooking.Status.PENDING_OWNER_REVIEW,
+                TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
+                TeamBooking.Status.AWAITING_PAYMENT,
+                TeamBooking.Status.CONFIRMED,
+            ],
+            event_date__gte=start_dt - timedelta(days=1),
+            event_date__lt=next_month_dt + timedelta(days=1),
+        )
+        for tb in active_tb_qs:
+            tb_ist_date = timezone.localtime(tb.event_date, timezone=kolkata_tz).date()
+            if tb_ist_date.year == year and tb_ist_date.month == month:
+                customer_bookings.append({
+                    "id": tb.id,
+                    "date": tb_ist_date.isoformat(),
+                    "status": tb.status,
+                })
+                combined_unavailable.add(tb_ist_date.isoformat())
+
+    return JsonResponse(
+        {
+            "team_id": team.id,
+            "package_id": pkg.id,
+            "month": month_str,
+            "participating_artist_ids": [a.id for a in participating_artists],
+            "unavailable_dates": sorted(list(combined_unavailable)),
             "customer_bookings": customer_bookings,
         },
         status=200,
@@ -4545,8 +4705,8 @@ def artist_respond_booking_view(request, booking_id):
                 return JsonResponse(
                     {
                         "success": False,
-                        "error": f"You already have an accepted booking or active reservation on this date ({occ_reason}). Cannot accept multiple bookings for the same date.",
-                        "message": f"You already have an accepted booking or active reservation on this date ({occ_reason}). Cannot accept multiple bookings for the same date.",
+                        "error": f"This artist already has a booking or active reservation on this date ({occ_reason}). Cannot accept multiple bookings for the same date.",
+                        "message": f"This artist already has a booking or active reservation on this date ({occ_reason}). Cannot accept multiple bookings for the same date.",
                     },
                     status=409,
                 )
@@ -9255,7 +9415,13 @@ def artist_team_packages_view(request, team_id):
         included_services = [s.strip() for s in raw_services.split("\n") if s.strip()]
 
     requirements = str(body.get("requirements") or "").strip()
-    is_active = bool(body.get("is_active", True))
+    raw_is_active = body.get("is_active")
+    if raw_is_active is None:
+        is_active = True
+    elif isinstance(raw_is_active, str):
+        is_active = raw_is_active.strip().lower() in ("true", "1", "yes")
+    else:
+        is_active = bool(raw_is_active)
 
     # Participating members validation
     # Rule: Only active, accepted members of the team can participate. Prevent duplicate assignments.
@@ -9499,11 +9665,11 @@ def check_and_expire_team_reservations(team_booking=None, team=None, customer=No
         qs = qs.filter(models.Q(team__owner=artist) | models.Q(participating_members=artist)).distinct()
 
     # Expire awaiting payment bookings
-    awaiting_expired = qs.filter(
+    awaiting_expired = list(qs.filter(
         status=TeamBooking.Status.AWAITING_PAYMENT,
         payment_deadline__isnull=False,
         payment_deadline__lt=now,
-    ).select_related("team", "team__owner", "customer")
+    ).select_related("team", "team__owner", "customer"))
 
     for tb in awaiting_expired:
         tb.status = TeamBooking.Status.EXPIRED
@@ -9530,11 +9696,11 @@ def check_and_expire_team_reservations(team_booking=None, team=None, customer=No
             )
 
     # Expire pending member confirmations
-    members_expired = qs.filter(
+    members_expired = list(qs.filter(
         status=TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
         member_confirmation_deadline__isnull=False,
         member_confirmation_deadline__lt=now,
-    ).select_related("team", "team__owner", "customer")
+    ).select_related("team", "team__owner", "customer"))
 
     for tb in members_expired:
         tb.status = TeamBooking.Status.EXPIRED
@@ -9555,6 +9721,11 @@ def check_and_expire_team_reservations(team_booking=None, team=None, customer=No
                 message=f"The confirmation window for '{tb.package_name}' on {tb.event_day} has expired.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+
+    return {
+        "awaiting_expired": len(awaiting_expired),
+        "members_expired": len(members_expired),
+    }
 
 
 def _verify_team_booking_payment(payment, payment_id, order_id, signature, request):
@@ -9913,7 +10084,20 @@ def customer_create_team_booking_view(request, team_id, package_id):
     district = None
     district_id = body.get("district_id")
     if district_id:
-        district = District.objects.filter(id=district_id).first()
+        district = District.objects.select_related("state").filter(id=district_id).first()
+        if not district:
+            return JsonResponse({"error": "Selected district does not exist."}, status=400)
+        from .collaboration_service import calculate_shared_service_districts
+        shared_districts_qs = calculate_shared_service_districts(participating_members, only_eligible=True)
+        if shared_districts_qs.exists() and not shared_districts_qs.filter(id=district.id).exists():
+            return JsonResponse(
+                {"error": f"Selected district '{district.name}' is not covered by all participating artists of this package."},
+                status=400,
+            )
+        if not state:
+            state = district.state.name
+        if not city:
+            city = district.name
 
     customer_phone = str(body.get("customer_phone") or "").strip()
     if not customer_phone and hasattr(request.user, "customer_profile") and request.user.customer_profile:
@@ -9933,6 +10117,23 @@ def customer_create_team_booking_view(request, team_id, package_id):
     performance_duration = str(body.get("performance_duration") or pkg.duration_display).strip()
     additional_requirements = str(body.get("additional_requirements") or "").strip()
     customer_message = str(body.get("customer_message") or "").strip()
+
+    # Check duplicate active booking by this customer for the same package & date
+    if TeamBooking.objects.filter(
+        customer=request.user,
+        package=pkg,
+        event_day=event_day,
+        status__in=[
+            TeamBooking.Status.PENDING_OWNER_REVIEW,
+            TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
+            TeamBooking.Status.AWAITING_PAYMENT,
+            TeamBooking.Status.CONFIRMED,
+        ],
+    ).exists():
+        return JsonResponse(
+            {"error": f"You already have an active booking request for '{pkg.name}' on {event_day.strftime('%b %d, %Y')}."},
+            status=409,
+        )
 
     # Pre-check availability for all participating members on event_day
     occupied_artists = []
@@ -10295,66 +10496,84 @@ def artist_team_booking_respond_view(request, team_id, booking_id):
         )
 
     # Action is APPROVE
-    participating_artists = list(tb.participating_members.all())
-    if not participating_artists:
-        return JsonResponse({"error": "This package has no participating members."}, status=400)
+    with transaction.atomic():
+        tb = TeamBooking.objects.select_for_update().get(id=tb.id)
+        if tb.status != TeamBooking.Status.PENDING_OWNER_REVIEW:
+            return JsonResponse(
+                {"error": f"Cannot respond to booking with status: {tb.get_status_display()}."},
+                status=400,
+            )
 
-    # Verify all members are still available
-    occupied_members = []
-    for art in participating_artists:
-        occupied, reason, _ = is_artist_date_occupied(art, tb.event_day, exclude_team_booking_id=tb.id)
-        if occupied:
-            occupied_members.append(f"{art.stage_name} ({reason or 'booked'})")
+        member_ids = list(tb.participating_members.order_by("id").values_list("id", flat=True))
+        if not member_ids:
+            return JsonResponse({"error": "This package has no participating members."}, status=400)
 
-    if occupied_members:
-        return JsonResponse(
-            {
-                "error": f"Cannot approve booking. The following members are no longer available on {tb.event_day}: {', '.join(occupied_members)}."
-            },
-            status=400,
+        participating_artists = list(
+            ArtistProfile.objects.filter(id__in=member_ids).order_by("id").select_for_update()
         )
 
-    with transaction.atomic():
+        # Verify all locked participating members are still available
+        occupied_members = []
+        for art in participating_artists:
+            occupied, reason, _ = is_artist_date_occupied(art, tb.event_day, exclude_team_booking_id=tb.id)
+            if occupied:
+                occupied_members.append(f"{art.stage_name} ({reason or 'booked'})")
+
+        if occupied_members:
+            return JsonResponse(
+                {
+                    "error": f"Cannot approve booking. The following members are no longer available on {tb.event_day}: {', '.join(occupied_members)}."
+                },
+                status=400,
+            )
+
         tb.owner_reviewed_at = now
         tb.owner_response_message = message
-        tb.member_confirmation_deadline = now + datetime.timedelta(hours=48)
 
-        # Create confirmation records for all participating members
+        # Create confirmation records for participating members.
+        # When the team owner is included as a participating artist in the selected package,
+        # owner approval automatically counts as that owner's artist confirmation ('accepted').
+        # Pending confirmation records are created for all other participating artists.
         for art in participating_artists:
+            is_owner_artist = (art.id == team.owner_id)
+            initial_status = "accepted" if is_owner_artist else "pending"
             conf, created = TeamBookingMemberConfirmation.objects.get_or_create(
                 team_booking=tb,
                 artist=art,
-                defaults={"status": "pending"},
+                defaults={
+                    "status": initial_status,
+                    "responded_at": now if is_owner_artist else None,
+                    "response_message": (message or "Confirmed upon team owner approval.") if is_owner_artist else "",
+                },
             )
-            if art.id == team.owner_id:
-                # Owner automatically confirms their own participation upon approval
-                conf.status = "accepted"
-                conf.responded_at = now
-                conf.response_message = message or "Approved as team owner."
+            if not created and conf.status != initial_status:
+                conf.status = initial_status
+                conf.responded_at = now if is_owner_artist else None
+                conf.response_message = (message or "Confirmed upon team owner approval.") if is_owner_artist else ""
                 conf.save(update_fields=["status", "responded_at", "response_message"])
-            else:
-                if art.user:
-                    send_notification_once(
-                        user=art.user,
-                        title=f"Collaboration Booking Confirmation Request: {team.name}",
-                        message=f"Team owner approved booking for '{tb.package_name}' on {tb.event_day}. Please confirm your availability.",
-                        notification_type=Notification.NotificationType.BOOKING_UPDATE,
-                    )
 
-        # Check if ALL participating members have already confirmed
-        pending_confs = tb.member_confirmations.filter(status="pending").exists()
+            # Notify other participating members (owner is not notified to confirm again)
+            if not is_owner_artist and art.user:
+                send_notification_once(
+                    user=art.user,
+                    title=f"Collaboration Booking Confirmation Request: {team.name}",
+                    message=f"Team owner approved booking for '{tb.package_name}' on {tb.event_day}. Please confirm your availability as a performing member.",
+                    notification_type=Notification.NotificationType.BOOKING_UPDATE,
+                )
 
-        if not pending_confs:
-            # All members (e.g. sole owner member) confirmed! Move straight to AWAITING_PAYMENT
+        # Check if ALL participating members have now accepted (e.g. owner is the sole member)
+        unconfirmed = tb.member_confirmations.exclude(status="accepted").exists()
+        if not unconfirmed:
             tb.status = TeamBooking.Status.AWAITING_PAYMENT
             tb.all_members_confirmed_at = now
             tb.payment_deadline = now + datetime.timedelta(hours=24)
+            tb.member_confirmation_deadline = None
             tb.save(update_fields=[
                 "status", "owner_reviewed_at", "owner_response_message",
-                "member_confirmation_deadline", "all_members_confirmed_at", "payment_deadline", "updated_at"
+                "all_members_confirmed_at", "payment_deadline",
+                "member_confirmation_deadline", "updated_at"
             ])
 
-            # Prepare payment record
             total, comm, art_share = calculate_commission(tb.package_price)
             Payment.objects.get_or_create(
                 team_booking=tb,
@@ -10370,11 +10589,12 @@ def artist_team_booking_respond_view(request, team_id, booking_id):
             send_notification_once(
                 user=tb.customer,
                 title="All Team Members Confirmed! Payment Required",
-                message=f"All members of '{team.name}' confirmed your booking for '{tb.package_name}'. Please complete payment within 24 hours.",
+                message=f"All participating members for '{tb.package_name}' on {tb.event_day} have confirmed. Please complete payment within 24 hours.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
         else:
             tb.status = TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS
+            tb.member_confirmation_deadline = now + datetime.timedelta(hours=48)
             tb.save(update_fields=[
                 "status", "owner_reviewed_at", "owner_response_message",
                 "member_confirmation_deadline", "updated_at"
@@ -10498,8 +10718,30 @@ def artist_member_confirmation_respond_view(request, confirmation_id):
 
     now = timezone.now()
 
+    # 1. Check 48-hour member confirmation deadline
+    if tb.member_confirmation_deadline and now > tb.member_confirmation_deadline:
+        check_and_expire_team_reservations(team_booking=tb)
+        return JsonResponse(
+            {"error": "The 48-hour confirmation deadline for this booking has expired. This request is no longer actionable."},
+            status=400,
+        )
+
     if action == "decline":
         with transaction.atomic():
+            tb = TeamBooking.objects.select_for_update().get(id=tb.id)
+            conf = TeamBookingMemberConfirmation.objects.select_for_update().get(id=conf.id)
+
+            if tb.status != TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS:
+                return JsonResponse(
+                    {"error": f"This team booking is no longer awaiting member confirmations (status: {tb.get_status_display()})."},
+                    status=400,
+                )
+            if conf.status != "pending":
+                return JsonResponse(
+                    {"error": f"You have already {conf.status} this confirmation request."},
+                    status=400,
+                )
+
             conf.status = "declined"
             conf.responded_at = now
             conf.response_message = message
@@ -10533,14 +10775,36 @@ def artist_member_confirmation_respond_view(request, confirmation_id):
         )
 
     # Action is ACCEPT
-    occupied, reason, _ = is_artist_date_occupied(artist, tb.event_day, exclude_team_booking_id=tb.id)
-    if occupied:
-        return JsonResponse(
-            {"error": f"You are already booked on {tb.event_day} ({reason or 'occupied'}). Cannot accept."},
-            status=400,
-        )
-
     with transaction.atomic():
+        tb = TeamBooking.objects.select_for_update().get(id=tb.id)
+        conf = TeamBookingMemberConfirmation.objects.select_for_update().get(id=conf.id)
+
+        if tb.status != TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS:
+            return JsonResponse(
+                {"error": f"This team booking is no longer awaiting member confirmations (status: {tb.get_status_display()})."},
+                status=400,
+            )
+        if conf.status != "pending":
+            return JsonResponse(
+                {"error": f"You have already {conf.status} this confirmation request."},
+                status=400,
+            )
+
+        if tb.member_confirmation_deadline and now > tb.member_confirmation_deadline:
+            check_and_expire_team_reservations(team_booking=tb)
+            return JsonResponse(
+                {"error": "The 48-hour confirmation deadline for this booking has expired."},
+                status=400,
+            )
+
+        # Check calling artist availability
+        occupied, reason, _ = is_artist_date_occupied(artist, tb.event_day, exclude_team_booking_id=tb.id)
+        if occupied:
+            return JsonResponse(
+                {"error": f"You are already booked on {tb.event_day} ({reason or 'occupied'}). Cannot accept."},
+                status=400,
+            )
+
         conf.status = "accepted"
         conf.responded_at = now
         conf.response_message = message
@@ -10550,7 +10814,41 @@ def artist_member_confirmation_respond_view(request, confirmation_id):
         unconfirmed = tb.member_confirmations.exclude(status="accepted").exists()
 
         if not unconfirmed:
-            # All members accepted!
+            # Final member acceptance: Lock all participating artists in canonical ID order
+            member_ids = list(tb.participating_members.order_by("id").values_list("id", flat=True))
+            locked_artists = list(ArtistProfile.objects.filter(id__in=member_ids).order_by("id").select_for_update())
+
+            # Recheck availability for ALL participating artists before moving to AWAITING_PAYMENT
+            conflicting_artists = []
+            for art in locked_artists:
+                occ, occ_reason, _ = is_artist_date_occupied(art, tb.event_day, exclude_team_booking_id=tb.id)
+                if occ:
+                    conflicting_artists.append(f"{art.stage_name} ({occ_reason or 'already booked'})")
+
+            if conflicting_artists:
+                tb.status = TeamBooking.Status.REJECTED
+                tb.rejection_reason = f"Booking cannot proceed. Member(s) became unavailable: {', '.join(conflicting_artists)}."
+                tb.save(update_fields=["status", "rejection_reason", "updated_at"])
+
+                send_notification_once(
+                    user=tb.customer,
+                    title="Team Booking Unavailable",
+                    message=f"Team booking with '{tb.team.name}' ({tb.package_name}) on {tb.event_day} could not be completed because member(s) became unavailable: {', '.join(conflicting_artists)}.",
+                    notification_type=Notification.NotificationType.BOOKING_UPDATE,
+                )
+                if tb.team.owner and tb.team.owner.user:
+                    send_notification_once(
+                        user=tb.team.owner.user,
+                        title="Team Booking Availability Conflict",
+                        message=f"Team booking '{tb.package_name}' on {tb.event_day} could not be confirmed because member(s) became unavailable: {', '.join(conflicting_artists)}.",
+                        notification_type=Notification.NotificationType.BOOKING_UPDATE,
+                    )
+                return JsonResponse(
+                    {"error": f"One or more team members became unavailable on this date: {', '.join(conflicting_artists)}."},
+                    status=409,
+                )
+
+            # All members locked and verified free! Advance to AWAITING_PAYMENT
             tb.status = TeamBooking.Status.AWAITING_PAYMENT
             tb.all_members_confirmed_at = now
             tb.payment_deadline = now + datetime.timedelta(hours=24)

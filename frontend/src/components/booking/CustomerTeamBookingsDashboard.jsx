@@ -403,75 +403,109 @@ export default function CustomerTeamBookingsDashboard({
                 <div style={{ borderTop: "1px solid #242424", paddingTop: "14px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
                     <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#aaa", textTransform: "uppercase" }}>
-                      Participating Artists ({tb.member_confirmations?.length || 0})
+                      Participating Artists ({tb.participating_members?.length || tb.member_confirmations?.length || 0})
                     </span>
-                    <span style={{ fontSize: "0.82rem", color: "#888" }}>
-                      {tb.confirmations_summary?.accepted || 0} of {tb.confirmations_summary?.total || 0} confirmed
+                    <span style={{ fontSize: "0.82rem", color: tb.status === "pending_owner_review" ? "#f59e0b" : "#888" }}>
+                      {tb.status === "pending_owner_review"
+                        ? "Awaiting Owner Approval"
+                        : `${tb.confirmations_summary?.accepted || 0} of ${tb.confirmations_summary?.total || tb.participating_members?.length || 0} confirmed`}
                     </span>
                   </div>
 
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                    {(tb.member_confirmations || []).map((m) => {
-                      let statusBg = "#222";
-                      let statusText = "#888";
-                      let StatusIcon = Clock;
+                    {(() => {
+                      const confMap = new Map();
+                      (tb.member_confirmations || []).forEach((c) => {
+                        confMap.set(c.artist_id, c);
+                      });
 
-                      if (m.status === "accepted") {
-                        statusBg = "rgba(34, 197, 94, 0.15)";
-                        statusText = "#4ade80";
-                        StatusIcon = CheckCircle2;
-                      } else if (m.status === "declined") {
-                        statusBg = "rgba(239, 68, 68, 0.15)";
-                        statusText = "#f87171";
-                        StatusIcon = X;
-                      }
+                      const membersList = (tb.participating_members && tb.participating_members.length > 0)
+                        ? tb.participating_members
+                        : (tb.member_confirmations || []).map((c) => ({
+                            id: c.artist_id,
+                            stage_name: c.stage_name,
+                            category: c.category_name,
+                            profile_image: c.profile_image,
+                          }));
 
-                      return (
-                        <div
-                          key={m.id}
-                          style={{
-                            background: statusBg,
-                            border: `1px solid ${statusBg}`,
-                            borderRadius: "16px",
-                            padding: "4px 10px 4px 6px",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            fontSize: "0.82rem",
-                          }}
-                        >
-                          {m.profile_image ? (
-                            <img
-                              src={m.profile_image}
-                              alt={m.stage_name}
-                              style={{ width: "20px", height: "20px", borderRadius: "50%", objectFit: "cover" }}
-                            />
-                          ) : (
-                            <div
-                              style={{
-                                width: "20px",
-                                height: "20px",
-                                borderRadius: "50%",
-                                background: "#333",
-                                color: "#FF5722",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                fontSize: "0.65rem",
-                                fontWeight: 700,
-                              }}
-                            >
-                              {m.stage_name.charAt(0).toUpperCase()}
-                            </div>
-                          )}
-                          <span style={{ color: "#fff", fontWeight: 600 }}>{m.stage_name}</span>
-                          <span style={{ color: statusText, display: "flex", alignItems: "center", gap: "3px", fontSize: "0.75rem" }}>
-                            <StatusIcon size={13} />
-                            <span>{m.status}</span>
-                          </span>
-                        </div>
-                      );
-                    })}
+                      return membersList.map((m) => {
+                        const conf = confMap.get(m.id);
+                        const isOwnerReview = tb.status === "pending_owner_review" || !conf;
+
+                        let statusBg = "#222";
+                        let statusText = "#888";
+                        let StatusIcon = Clock;
+                        let statusLabel = "Awaiting Owner Approval";
+
+                        if (!isOwnerReview && conf) {
+                          statusLabel = conf.status;
+                          if (conf.status === "accepted") {
+                            statusBg = "rgba(34, 197, 94, 0.15)";
+                            statusText = "#4ade80";
+                            StatusIcon = CheckCircle2;
+                          } else if (conf.status === "declined") {
+                            statusBg = "rgba(239, 68, 68, 0.15)";
+                            statusText = "#f87171";
+                            StatusIcon = X;
+                          } else {
+                            statusBg = "rgba(59, 130, 246, 0.15)";
+                            statusText = "#60a5fa";
+                            StatusIcon = Clock;
+                            statusLabel = "Pending Confirmation";
+                          }
+                        } else {
+                          statusBg = "rgba(245, 158, 11, 0.12)";
+                          statusText = "#f59e0b";
+                          StatusIcon = Clock;
+                        }
+
+                        return (
+                          <div
+                            key={m.id}
+                            style={{
+                              background: statusBg,
+                              border: `1px solid ${statusBg}`,
+                              borderRadius: "16px",
+                              padding: "4px 10px 4px 6px",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              fontSize: "0.82rem",
+                            }}
+                          >
+                            {m.profile_image ? (
+                              <img
+                                src={m.profile_image}
+                                alt={m.stage_name}
+                                style={{ width: "20px", height: "20px", borderRadius: "50%", objectFit: "cover" }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: "20px",
+                                  height: "20px",
+                                  borderRadius: "50%",
+                                  background: "#333",
+                                  color: "#FF5722",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  fontSize: "0.65rem",
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {(m.stage_name || "A").charAt(0).toUpperCase()}
+                              </div>
+                            )}
+                            <span style={{ color: "#fff", fontWeight: 600 }}>{m.stage_name}</span>
+                            <span style={{ color: statusText, display: "flex", alignItems: "center", gap: "3px", fontSize: "0.75rem" }}>
+                              <StatusIcon size={13} />
+                              <span style={{ textTransform: "capitalize" }}>{statusLabel}</span>
+                            </span>
+                          </div>
+                        );
+                      });
+                    })()}
                   </div>
                 </div>
 
@@ -726,6 +760,131 @@ export default function CustomerTeamBookingsDashboard({
                   </p>
                 </div>
               )}
+            </div>
+
+            {/* Participating Artists & Confirmation Statuses */}
+            <div style={{ background: "#141414", border: "1px solid #242424", borderRadius: "10px", padding: "16px", marginBottom: "16px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                <div style={{ fontSize: "0.8rem", color: "#888", textTransform: "uppercase" }}>
+                  Participating Artists ({selectedBookingForModal.participating_members?.length || selectedBookingForModal.member_confirmations?.length || 0})
+                </div>
+                <span style={{ fontSize: "0.8rem", color: selectedBookingForModal.status === "pending_owner_review" ? "#f59e0b" : "#aaa" }}>
+                  {selectedBookingForModal.status === "pending_owner_review"
+                    ? "Awaiting Owner Approval"
+                    : `${selectedBookingForModal.confirmations_summary?.accepted || 0} of ${selectedBookingForModal.confirmations_summary?.total || selectedBookingForModal.participating_members?.length || 0} confirmed`}
+                </span>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {(() => {
+                  const confMap = new Map();
+                  (selectedBookingForModal.member_confirmations || []).forEach((c) => {
+                    confMap.set(c.artist_id, c);
+                  });
+
+                  const membersList = (selectedBookingForModal.participating_members && selectedBookingForModal.participating_members.length > 0)
+                    ? selectedBookingForModal.participating_members
+                    : (selectedBookingForModal.member_confirmations || []).map((c) => ({
+                        id: c.artist_id,
+                        stage_name: c.stage_name,
+                        category: c.category_name,
+                        profile_image: c.profile_image,
+                      }));
+
+                  return membersList.map((m) => {
+                    const conf = confMap.get(m.id);
+                    const isOwnerReview = selectedBookingForModal.status === "pending_owner_review" || !conf;
+
+                    let statusBadge = {
+                      label: "Awaiting Owner Approval",
+                      color: "#f59e0b",
+                      bg: "rgba(245, 158, 11, 0.15)",
+                      icon: Clock,
+                    };
+
+                    if (!isOwnerReview && conf) {
+                      if (conf.status === "accepted") {
+                        statusBadge = { label: "Accepted", color: "#4ade80", bg: "rgba(34, 197, 94, 0.15)", icon: CheckCircle2 };
+                      } else if (conf.status === "declined") {
+                        statusBadge = { label: "Declined", color: "#f87171", bg: "rgba(239, 68, 68, 0.15)", icon: X };
+                      } else {
+                        statusBadge = { label: "Pending Confirmation", color: "#60a5fa", bg: "rgba(59, 130, 246, 0.15)", icon: Clock };
+                      }
+                    }
+
+                    const StatusIcon = statusBadge.icon;
+
+                    return (
+                      <div
+                        key={m.id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          background: "#1c1c1c",
+                          padding: "10px 14px",
+                          borderRadius: "8px",
+                          border: "1px solid #2a2a2a",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                          {m.profile_image ? (
+                            <img
+                              src={m.profile_image}
+                              alt={m.stage_name}
+                              style={{ width: "32px", height: "32px", borderRadius: "50%", objectFit: "cover" }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: "32px",
+                                height: "32px",
+                                borderRadius: "50%",
+                                background: "#2a2a2a",
+                                color: "#FF5722",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: "0.85rem",
+                                fontWeight: 700,
+                              }}
+                            >
+                              {(m.stage_name || "A").charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <div>
+                            <div style={{ color: "#fff", fontWeight: 600, fontSize: "0.9rem" }}>
+                              {m.stage_name}
+                            </div>
+                            {m.category && (
+                              <div style={{ color: "#888", fontSize: "0.78rem" }}>
+                                {m.category}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                            padding: "4px 10px",
+                            borderRadius: "12px",
+                            fontSize: "0.78rem",
+                            fontWeight: 600,
+                            color: statusBadge.color,
+                            background: statusBadge.bg,
+                          }}
+                        >
+                          <StatusIcon size={13} />
+                          <span>{statusBadge.label}</span>
+                        </span>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
             </div>
 
             {/* Payment Record (if exists) */}

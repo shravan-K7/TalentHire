@@ -73,6 +73,7 @@ urlpatterns = [
     path("api/artist/teams/<int:team_id>/packages/<int:package_id>/", views.artist_team_package_detail_view, name="api_artist_team_package_detail"),
     path("api/teams/", views.public_teams_list_view, name="api_public_teams_list"),
     path("api/teams/<int:team_id>/", views.public_team_detail_view, name="api_public_team_detail"),
+    path("api/teams/<int:team_id>/packages/<int:package_id>/availability/", views.public_team_package_availability_view, name="api_public_team_package_availability"),
     path("api/teams/<int:team_id>/packages/<int:package_id>/book/", views.customer_create_team_booking_view, name="api_customer_create_team_booking"),
 
     path("api/customer/team-bookings/", views.customer_team_bookings_list_view, name="api_customer_team_bookings_list"),

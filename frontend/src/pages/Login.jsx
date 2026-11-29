@@ -73,7 +73,7 @@ function Login({ onLogin, navigate, currentPath }) {
 
   const redirectParam = getSearchParams().get('redirect');
   const isBookingRedirect = Boolean(
-    redirectParam && (redirectParam.startsWith('/book-artist') || redirectParam.startsWith('/booking'))
+    redirectParam && (redirectParam.startsWith('/book-artist') || redirectParam.startsWith('/book-team') || redirectParam.startsWith('/booking'))
   );
 
   function handleGoToRegister(event) {

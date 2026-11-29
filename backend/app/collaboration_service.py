@@ -820,11 +820,15 @@ def serialize_team_card(team, request=None, precalculated_coverage=None):
 def serialize_team_package(pkg, request=None):
     """
     Serializes a CollaborationPackage into a JSON-friendly dict (Phase 5B).
-    Includes participating members (active stage name, category, profile photo).
+    Includes participating members (active stage name, category, profile photo)
+    and shared service coverage across all participating members.
     Zero leakage of private member information.
     """
+    participating_artists = list(
+        pkg.participating_members.select_related("category").all()
+    )
     members_data = []
-    for artist in pkg.participating_members.select_related("category").all():
+    for artist in participating_artists:
         p_img = None
         if artist.profile_image:
             try:
@@ -838,6 +842,9 @@ def serialize_team_package(pkg, request=None):
             "category_name": artist.category.name if artist.category else "",
             "profile_image": p_img,
         })
+
+    cov_qs = calculate_shared_service_districts(participating_artists, only_eligible=True)
+    service_coverage = serialize_district_data(cov_qs)
 
     services = pkg.included_services
     if isinstance(services, str):
@@ -862,6 +869,7 @@ def serialize_team_package(pkg, request=None):
         "is_active": pkg.is_active,
         "participating_members": members_data,
         "participating_members_count": len(members_data),
+        "service_coverage": service_coverage,
         "created_at": pkg.created_at.strftime("%b %d, %Y") if pkg.created_at else "",
         "updated_at": pkg.updated_at.strftime("%b %d, %Y") if pkg.updated_at else "",
     }
@@ -936,6 +944,51 @@ def serialize_team_booking(tb, current_user=None, request=None):
             "transaction_id": payment.transaction_id,
         }
 
+    # Build participating members list
+    participating_members_data = []
+    artist_img_map = {}
+    artist_category_map = {}
+    try:
+        for a in tb.participating_members.all():
+            img = None
+            if getattr(a, "profile_image", None):
+                try:
+                    img = request.build_absolute_uri(a.profile_image.url) if request else a.profile_image.url
+                except Exception:
+                    img = a.profile_image.url
+            artist_img_map[a.id] = img
+            if getattr(a, "category", None):
+                artist_category_map[a.id] = a.category.name
+    except Exception:
+        pass
+
+    if tb.participating_members_snapshot and isinstance(tb.participating_members_snapshot, list):
+        for m in tb.participating_members_snapshot:
+            art_id = m.get("id")
+            participating_members_data.append({
+                "id": art_id,
+                "stage_name": m.get("stage_name") or "",
+                "category": m.get("category") or artist_category_map.get(art_id, ""),
+                "profile_image": artist_img_map.get(art_id),
+            })
+    else:
+        try:
+            for a in tb.participating_members.select_related("category").all():
+                img = None
+                if a.profile_image:
+                    try:
+                        img = request.build_absolute_uri(a.profile_image.url) if request else a.profile_image.url
+                    except Exception:
+                        img = a.profile_image.url
+                participating_members_data.append({
+                    "id": a.id,
+                    "stage_name": a.stage_name,
+                    "category": a.category.name if a.category else "",
+                    "profile_image": img,
+                })
+        except Exception:
+            pass
+
     # Team image
     team_image = None
     if tb.team.profile_image:
@@ -974,7 +1027,9 @@ def serialize_team_booking(tb, current_user=None, request=None):
             "duration_display": tb.package_duration_display,
             "included_services": tb.package_inclusions,
             "requirements": tb.package_requirements,
+            "participating_members": participating_members_data,
         },
+        "participating_members": participating_members_data,
         "customer": {
             "id": tb.customer_id,
             "username": tb.customer.username,
