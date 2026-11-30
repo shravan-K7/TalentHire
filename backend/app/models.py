@@ -642,6 +642,15 @@ class Refund(models.Model):
         Booking,
         on_delete=models.PROTECT,
         related_name="refunds",
+        null=True,
+        blank=True,
+    )
+    team_booking = models.ForeignKey(
+        "TeamBooking",
+        on_delete=models.PROTECT,
+        related_name="refunds",
+        null=True,
+        blank=True,
     )
     razorpay_refund_id = models.CharField(
         max_length=100,
@@ -1425,6 +1434,182 @@ class TeamBookingMemberConfirmation(models.Model):
 
     def __str__(self):
         return f"Confirmation #{self.id}: TeamBooking #{self.team_booking_id} - {self.artist.stage_name} ({self.status})"
+
+
+class TeamBookingArtistPayout(models.Model):
+    """
+    Booking-specific payout allocation record for each participating artist in a paid TeamBooking.
+    Created only after successful customer payment verification.
+    Snapshot fields preserve artist identity and allocated share even if team membership changes later.
+    """
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PROCESSING = "processing", "Processing"
+        PAID = "paid", "Paid"
+        FAILED = "failed", "Failed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    team_booking = models.ForeignKey(
+        TeamBooking,
+        on_delete=models.CASCADE,
+        related_name="artist_payouts",
+    )
+    payment = models.ForeignKey(
+        Payment,
+        on_delete=models.PROTECT,
+        related_name="team_artist_payouts",
+    )
+    artist = models.ForeignKey(
+        ArtistProfile,
+        on_delete=models.PROTECT,
+        related_name="team_booking_payouts",
+    )
+    # Immutable snapshot of artist details at allocation time
+    artist_stage_name = models.CharField(max_length=150)
+    artist_category = models.CharField(max_length=100, blank=True, default="")
+    is_owner = models.BooleanField(default=False)
+
+    # Financial snapshot (Decimal only)
+    allocated_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        help_text="Artist's equal share from the 92% artist pool (INR)",
+    )
+    payout_status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    payout_reference = models.CharField(max_length=150, blank=True, default="")
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["artist_id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["team_booking", "artist"],
+                name="unique_team_booking_artist_payout",
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"TeamPayout #{self.id}: TB#{self.team_booking_id} -> "
+            f"{self.artist_stage_name} (INR {self.allocated_amount}, {self.payout_status})"
+        )
+
+
+class TeamBookingCancellation(models.Model):
+    """
+    Audit log and approval workflow record for TeamBooking cancellation requests
+    and refund decisions.
+    - Preserves request reason, reviewer decision, policy applied, financial breakdown,
+      and linked Refund record.
+    - Partial UniqueConstraint ensures at most one active (pending or approved)
+      cancellation record exists per TeamBooking, preventing duplicate refund requests.
+    """
+    class CancelledBy(models.TextChoices):
+        CUSTOMER = "customer", "Customer"
+        OWNER = "owner", "Team Owner"
+        ADMIN = "admin", "Admin / Platform"
+
+    class RequestStatus(models.TextChoices):
+        PENDING = "pending", "Pending Review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    team_booking = models.ForeignKey(
+        TeamBooking,
+        on_delete=models.PROTECT,
+        related_name="cancellations",
+    )
+    cancelled_by = models.CharField(
+        max_length=20,
+        choices=CancelledBy.choices,
+    )
+    requested_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="team_cancellations_requested",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=RequestStatus.choices,
+        default=RequestStatus.PENDING,
+        db_index=True,
+    )
+    reason = models.TextField(blank=True, default="")
+    reviewed_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="team_cancellations_reviewed",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True, default="")
+    policy_applied = models.CharField(max_length=255)
+    refund_percentage = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    paid_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    refund_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    retained_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    platform_fee = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    artist_payout = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    refund = models.ForeignKey(
+        "Refund",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="team_cancellations",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["team_booking"],
+                condition=models.Q(status__in=["pending", "approved"]),
+                name="unique_active_team_booking_cancellation",
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"TeamBookingCancellation #{self.id}: TB#{self.team_booking_id} "
+            f"by {self.cancelled_by} ({self.status})"
+        )
+
+
 
 
 

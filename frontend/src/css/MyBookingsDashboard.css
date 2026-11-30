@@ -83,7 +83,7 @@
    -------------------------------------------------------------------------- */
 .th-stats-row {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 14px;
   margin-bottom: 22px;
 }
@@ -105,6 +105,10 @@
 /* Top accent colored borders */
 .th-stat-card.total {
   border-top: 3px solid #E5E5EA;
+}
+
+.th-stat-card.upcoming {
+  border-top: 3px solid #FFAB00;
 }
 
 .th-stat-card.pending {
@@ -150,6 +154,10 @@
 
 .th-stat-num.total {
   color: #F5F5F7;
+}
+
+.th-stat-num.upcoming {
+  color: #FFAB00;
 }
 
 .th-stat-num.pending {
@@ -895,7 +903,7 @@
 /* Laptop (1024px to 1199px) */
 @media (max-width: 1199px) {
   .th-stats-row {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 12px;
   }
 
@@ -909,7 +917,7 @@
 /* Tablet (768px to 1023px) */
 @media (max-width: 1023px) {
   .th-stats-row {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .th-booking-card {
@@ -1073,3 +1081,41 @@
     width: 52px;
   }
 }
+
+/* --------------------------------------------------------------------------
+   TEAM BOOKING PILL & BADGES (UNIFIED CUSTOMER DASHBOARD)
+   -------------------------------------------------------------------------- */
+.th-team-booking-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 87, 34, 0.12);
+  border: 1px solid rgba(255, 87, 34, 0.35);
+  color: #FF5722;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.th-team-package-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #C7C7CC;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.th-team-artists-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #8E8E93;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+

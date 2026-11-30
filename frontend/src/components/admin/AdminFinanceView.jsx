@@ -1,38 +1,59 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Search } from "lucide-react";
-import { fetchAdminTransactions, fetchAdminRefunds } from "../../services/adminService";
+import {
+  fetchAdminTransactions,
+  fetchAdminRefunds,
+  fetchAdminTeamCancellations,
+  respondAdminTeamCancellation,
+} from "../../services/adminService";
 
 export default function AdminFinanceView({ initialTab = "transactions" }) {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [transactions, setTransactions] = useState([]);
   const [refunds, setRefunds] = useState([]);
+  const [teamCancellations, setTeamCancellations] = useState([]);
+  const [actionLoadingId, setActionLoadingId] = useState(null);
   const [summary, setSummary] = useState({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    let ignore = false;
-    async function loadFinanceData() {
-      try {
-        if (activeTab === "refunds") {
-          const data = await fetchAdminRefunds();
-          if (!ignore) setRefunds(data.refunds || []);
-        } else {
-          const data = await fetchAdminTransactions({ search });
-          if (!ignore) {
-            setTransactions(data.transactions || []);
-            setSummary(data.summary || {});
-          }
-        }
-      } catch (err) {
-        console.error("Error loading financial data:", err);
-      } finally {
-        if (!ignore) setLoading(false);
+  const loadFinanceData = useCallback(async () => {
+    setLoading(true);
+    try {
+      if (activeTab === "refunds") {
+        const [refData, cancelData] = await Promise.all([
+          fetchAdminRefunds(),
+          fetchAdminTeamCancellations(),
+        ]);
+        setRefunds(refData.refunds || []);
+        setTeamCancellations(cancelData.cancellations || []);
+      } else {
+        const data = await fetchAdminTransactions({ search });
+        setTransactions(data.transactions || []);
+        setSummary(data.summary || {});
       }
+    } catch (err) {
+      console.error("Error loading financial data:", err);
+    } finally {
+      setLoading(false);
     }
-    loadFinanceData();
-    return () => { ignore = true; };
   }, [activeTab, search]);
+
+  useEffect(() => {
+    loadFinanceData();
+  }, [loadFinanceData]);
+
+  async function handleTeamCancelAction(teamBookingId, action) {
+    setActionLoadingId(teamBookingId);
+    try {
+      await respondAdminTeamCancellation(teamBookingId, action);
+      await loadFinanceData();
+    } catch (err) {
+      console.error("Failed to review team cancellation:", err);
+    } finally {
+      setActionLoadingId(null);
+    }
+  }
 
   return (
     <div>
@@ -169,59 +190,137 @@ export default function AdminFinanceView({ initialTab = "transactions" }) {
               </tbody>
             </table>
           ) : (
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>Refund ID</th>
-                  <th>Booking</th>
-                  <th>Customer</th>
-                  <th>Artist</th>
-                  <th>Refund Amount</th>
-                  <th>Razorpay Refund ID</th>
-                  <th>Status</th>
-                  <th>Reason</th>
-                  <th>Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
+            <div>
+              <table className="admin-table">
+                <thead>
                   <tr>
-                    <td colSpan="9" style={{ textAlign: "center", padding: "36px" }}>
-                      <div className="admin-spinner" style={{ margin: "0 auto 10px" }} />
-                      <span>Loading refunds...</span>
-                    </td>
+                    <th>Refund ID</th>
+                    <th>Booking</th>
+                    <th>Customer</th>
+                    <th>Artist / Team</th>
+                    <th>Refund Amount</th>
+                    <th>Razorpay Refund ID</th>
+                    <th>Status</th>
+                    <th>Reason</th>
+                    <th>Date</th>
                   </tr>
-                ) : refunds.length > 0 ? (
-                  refunds.map((rf) => (
-                    <tr key={rf.id}>
-                      <td className="strong">#RF-{rf.id}</td>
-                      <td>{rf.booking_id}</td>
-                      <td>{rf.customer}</td>
-                      <td>{rf.artist}</td>
-                      <td className="strong" style={{ color: "var(--admin-status-warning)" }}>
-                        ₹{Number(rf.amount).toLocaleString("en-IN")}
+                </thead>
+                <tbody>
+                  {loading ? (
+                    <tr>
+                      <td colSpan="9" style={{ textAlign: "center", padding: "36px" }}>
+                        <div className="admin-spinner" style={{ margin: "0 auto 10px" }} />
+                        <span>Loading refunds...</span>
                       </td>
-                      <td>
-                        <code>{rf.razorpay_refund_id}</code>
-                      </td>
-                      <td>
-                        <span className={`admin-status-pill ${rf.status.toLowerCase()}`}>
-                          {rf.status}
-                        </span>
-                      </td>
-                      <td>{rf.reason || "Booking cancellation refund"}</td>
-                      <td>{rf.created_at}</td>
                     </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan="9" style={{ textAlign: "center", padding: "36px" }}>
-                      No refund requests logged.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                  ) : refunds.length > 0 ? (
+                    refunds.map((rf) => (
+                      <tr key={rf.id}>
+                        <td className="strong">#RF-{rf.id}</td>
+                        <td>{rf.booking_id}</td>
+                        <td>{rf.customer}</td>
+                        <td>{rf.artist}</td>
+                        <td className="strong" style={{ color: "var(--admin-status-warning)" }}>
+                          ₹{Number(rf.amount).toLocaleString("en-IN")}
+                        </td>
+                        <td>
+                          <code>{rf.razorpay_refund_id}</code>
+                        </td>
+                        <td>
+                          <span className={`admin-status-pill ${rf.status.toLowerCase()}`}>
+                            {rf.status}
+                          </span>
+                        </td>
+                        <td>{rf.reason || "Booking cancellation refund"}</td>
+                        <td>{rf.created_at}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan="9" style={{ textAlign: "center", padding: "36px" }}>
+                        No refund requests logged.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+
+              <div style={{ marginTop: "28px", paddingTop: "18px", borderTop: "1px solid var(--admin-border)" }}>
+                <h3 style={{ margin: "0 0 12px", fontSize: "1rem", color: "#fff" }}>
+                  Team Booking Cancellation Audit & Requests
+                </h3>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Booking</th>
+                      <th>Team / Package</th>
+                      <th>Customer</th>
+                      <th>By</th>
+                      <th>Policy & Refund</th>
+                      <th>Status</th>
+                      <th>Gateway Ref</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {teamCancellations.length > 0 ? (
+                      teamCancellations.map((tc) => (
+                        <tr key={tc.id}>
+                          <td className="strong">{tc.booking_ref}</td>
+                          <td>{tc.team_name} — {tc.package_name}</td>
+                          <td>{tc.customer}</td>
+                          <td style={{ textTransform: "capitalize" }}>{tc.cancelled_by}</td>
+                          <td>
+                            ₹{Number(tc.refund_amount).toLocaleString("en-IN")} ({tc.refund_percentage}%)
+                            <div style={{ fontSize: "0.75rem", color: "#888" }}>{tc.policy_applied}</div>
+                          </td>
+                          <td>
+                            <span className={`admin-status-pill ${tc.status.toLowerCase()}`}>
+                              {tc.status}
+                            </span>
+                          </td>
+                          <td>
+                            <code>{tc.razorpay_refund_id || (tc.refund_status || "N/A")}</code>
+                          </td>
+                          <td>
+                            {tc.status === "pending" ? (
+                              <div style={{ display: "flex", gap: "6px" }}>
+                                <button
+                                  type="button"
+                                  className="admin-btn-sm primary"
+                                  disabled={actionLoadingId === tc.team_booking_id}
+                                  onClick={() => handleTeamCancelAction(tc.team_booking_id, "approve")}
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-btn-sm danger"
+                                  disabled={actionLoadingId === tc.team_booking_id}
+                                  onClick={() => handleTeamCancelAction(tc.team_booking_id, "reject")}
+                                >
+                                  Decline
+                                </button>
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: "0.78rem", color: "#888" }}>
+                                {tc.reviewed_by ? `By ${tc.reviewed_by}` : "Reviewed"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan="8" style={{ textAlign: "center", padding: "24px", color: "#888" }}>
+                          No team booking cancellation records found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
         </div>
       </div>

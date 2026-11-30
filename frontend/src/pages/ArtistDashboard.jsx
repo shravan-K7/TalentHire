@@ -5025,11 +5025,30 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
                                 }`}
                               >
                                 {pay.status === "success"
-                                  ? "Completed"
+                                  ? pay.is_team_booking
+                                    ? "Customer Paid"
+                                    : "Completed"
                                   : pay.status === "pending"
                                   ? "Pending"
                                   : formatBookingStatus(pay.status)}
                               </span>
+                              {pay.is_team_booking && pay.payout_status && (
+                                <div
+                                  style={{
+                                    marginTop: "4px",
+                                    fontSize: "0.72rem",
+                                    fontWeight: 700,
+                                    color:
+                                      pay.payout_status === "paid"
+                                        ? "#10b981"
+                                        : pay.payout_status === "failed"
+                                          ? "#ef4444"
+                                          : "#f59e0b",
+                                  }}
+                                >
+                                  Payout: {pay.payout_status_display || pay.payout_status}
+                                </div>
+                              )}
                             </td>
                             <td style={{ textAlign: "right" }}>
                               <button

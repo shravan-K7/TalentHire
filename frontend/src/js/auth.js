@@ -1501,6 +1501,18 @@ export async function fetchCustomerTeamBookingDetail(bookingId) {
     return data;
 }
 
+export async function fetchCustomerTeamBookingCancelPreview(bookingId) {
+    const response = await fetch(`/api/customer/team-bookings/${bookingId}/cancel/preview/`, {
+        method: "GET",
+        credentials: "include",
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw new Error(data.error || "Failed to load cancellation preview.");
+    }
+    return data;
+}
+
 export async function cancelCustomerTeamBooking(bookingId, reason = "") {
     const token = await getCsrfToken();
     const response = await fetch(`/api/customer/team-bookings/${bookingId}/cancel/`, {
@@ -1519,6 +1531,59 @@ export async function cancelCustomerTeamBooking(bookingId, reason = "") {
     return data;
 }
 
+export async function cancelArtistTeamBooking(teamId, bookingId, reason = "") {
+    const token = await getCsrfToken();
+    const response = await fetch(`/api/artist/teams/${teamId}/bookings/${bookingId}/cancel/`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": token,
+        },
+        body: JSON.stringify({ reason }),
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw new Error(data.error || "Failed to cancel team booking.");
+    }
+    return data;
+}
+
+export async function respondToTeamBookingCancellation(teamId, bookingId, action, decisionNote = "") {
+    const token = await getCsrfToken();
+    const response = await fetch(`/api/artist/teams/${teamId}/bookings/${bookingId}/cancellation/respond/`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": token,
+        },
+        body: JSON.stringify({ action, decision_note: decisionNote }),
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw new Error(data.error || "Failed to review cancellation request.");
+    }
+    return data;
+}
+
+export async function retryTeamBookingRefund(bookingId) {
+    const token = await getCsrfToken();
+    const response = await fetch(`/api/team-bookings/${bookingId}/refund/retry/`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": token,
+        },
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw new Error(data.error || "Failed to retry team booking refund.");
+    }
+    return data;
+}
+
 export async function fetchArtistTeamBookings(teamId) {
     const response = await fetch(`/api/artist/teams/${teamId}/bookings/`, {
         method: "GET",
@@ -1527,6 +1592,18 @@ export async function fetchArtistTeamBookings(teamId) {
     const data = await readResponse(response);
     if (!response.ok) {
         throw new Error(data.error || "Failed to load team bookings.");
+    }
+    return data;
+}
+
+export async function fetchArtistTeamBookingDetail(teamId, bookingId) {
+    const response = await fetch(`/api/artist/teams/${teamId}/bookings/${bookingId}/`, {
+        method: "GET",
+        credentials: "include",
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw new Error(data.error || "Failed to load team booking details.");
     }
     return data;
 }

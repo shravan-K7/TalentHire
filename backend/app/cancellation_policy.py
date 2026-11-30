@@ -53,9 +53,10 @@ def calculate_cancellation_refund(booking, cancelled_by="customer", cancel_time=
 
     cancelled_by_norm = str(cancelled_by).strip().lower()
 
-    if cancelled_by_norm in ("artist", "admin"):
+    if cancelled_by_norm in ("artist", "owner", "admin"):
         refund_percentage = Decimal("100.00")
-        policy_applied = f"{cancelled_by_norm.capitalize()} cancellation (100% refund)"
+        label = "Team owner" if cancelled_by_norm == "owner" else cancelled_by_norm.capitalize()
+        policy_applied = f"{label} cancellation (100% refund)"
     else:
         # Customer cancellation rules based on event lead time
         if days_until_event > 7.0:
@@ -69,10 +70,13 @@ def calculate_cancellation_refund(booking, cancelled_by="customer", cancel_time=
             policy_applied = "Customer cancellation < 3 days before event (0% refund)"
 
     # Determine customer-paid amount
-    from app.models import Payment
+    from app.models import Payment, TeamBooking
     payment = getattr(booking, "payment", None)
     if not payment:
-        payment = Payment.objects.filter(booking=booking).first()
+        if isinstance(booking, TeamBooking):
+            payment = Payment.objects.filter(team_booking=booking).first()
+        else:
+            payment = Payment.objects.filter(booking=booking).first()
 
     if payment and payment.status == Payment.Status.SUCCESS:
         paid_amount = payment.amount

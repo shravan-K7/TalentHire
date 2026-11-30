@@ -4300,6 +4300,18 @@ def artist_dashboard_view(request):
             # In escrow for upcoming shows
             pending_earnings += artist_share
 
+    from .models import TeamBookingArtistPayout
+    team_payouts_qs = list(
+        TeamBookingArtistPayout.objects.filter(artist=artist)
+        .select_related("team_booking", "team_booking__team", "team_booking__customer", "payment")
+        .order_by("-created_at")
+    )
+    for tp in team_payouts_qs:
+        if tp.payout_status == TeamBookingArtistPayout.Status.PAID:
+            completed_earnings += tp.allocated_amount
+        else:
+            pending_earnings += tp.allocated_amount
+
     total_earnings = completed_earnings + pending_earnings
 
     # Map pending rescheduling requests by booking_id
@@ -4445,6 +4457,40 @@ def artist_dashboard_view(request):
                 "status": b.status,
             }
         )
+
+    # Append Team Booking Payout allocations to payments_list
+    for tp in team_payouts_qs:
+        is_tb_owner = bool(
+            tp.team_booking and tp.team_booking.team and tp.team_booking.team.owner_id == artist.id
+        )
+        tx_ref = (
+            tp.payment.transaction_id
+            if (is_tb_owner and tp.payment and tp.payment.transaction_id)
+            else f"TB-SHARE-{tp.id:04d}"
+        )
+        payments_list.append({
+            "id": f"tb-pay-{tp.id}",
+            "booking_id": tp.team_booking_id,
+            "is_team_booking": True,
+            "team_name": tp.team_booking.team.name if tp.team_booking and tp.team_booking.team else "",
+            "package_name": tp.team_booking.package_name if tp.team_booking else "",
+            "event_type": f"{tp.team_booking.event_type} (Team)" if tp.team_booking else "Team Booking",
+            "booking_reference": f"TB-{tp.team_booking_id}",
+            "amount": str(tp.payment.amount if tp.payment else tp.allocated_amount),
+            "artist_amount": str(tp.allocated_amount),
+            "status": tp.payment.status if tp.payment else "success",
+            "payout_status": tp.payout_status,
+            "payout_status_display": tp.get_payout_status_display(),
+            "transaction_id": tx_ref,
+            "date": timezone.localtime(tp.created_at, timezone=kolkata_tz).strftime("%b %d, %Y • %I:%M %p"),
+            "created_at_iso": tp.created_at.isoformat(),
+            "customer_name": (
+                tp.team_booking.customer.get_full_name() or tp.team_booking.customer.username
+                if tp.team_booking and tp.team_booking.customer
+                else "Customer"
+            ),
+        })
+    payments_list.sort(key=lambda item: item.get("created_at_iso", ""), reverse=True)
 
     # Portfolio items
     portfolio_qs = artist.portfolio_items.all().order_by("display_order", "-uploaded_at")
@@ -5575,10 +5621,52 @@ def dispatch_reservation_expired_notifications(booking, artist):
 
 def dispatch_refund_notifications(refund):
     """
-    Dispatches one-time notifications to customer and artist when a refund is processed.
+    Dispatches one-time notifications to customer and artist(s) when a refund is processed.
+    Supports both individual Booking and collaboration TeamBooking.
     Idempotent: prevents duplicate notifications if webhook and synchronous calls run together.
     """
+    if refund.team_booking_id:
+        tb = refund.team_booking
+        customer = tb.customer
+        customer_name = customer.get_full_name() or customer.username
+
+        customer_title = "Team Booking Refund Processed"
+        customer_msg = (
+            f"A refund of ₹{refund.amount} for team {tb.team.name} (Team Booking #TB-{tb.id}) "
+            "has been processed successfully via Razorpay."
+        )
+        send_notification_once(
+            user=customer,
+            title=customer_title,
+            message=customer_msg,
+            notification_type=Notification.NotificationType.PAYMENT,
+        )
+
+        notified_users = set()
+        if tb.team.owner and tb.team.owner.user:
+            owner_user = tb.team.owner.user
+            notified_users.add(owner_user.id)
+            send_notification_once(
+                user=owner_user,
+                title="Team Booking Refunded",
+                message=f"Refund of ₹{refund.amount} for Team Booking #TB-{tb.id} ({customer_name}) has been processed.",
+                notification_type=Notification.NotificationType.PAYMENT,
+            )
+
+        for member in tb.participating_members.select_related("user").all():
+            if member.user and member.user_id not in notified_users:
+                notified_users.add(member.user_id)
+                send_notification_once(
+                    user=member.user,
+                    title="Team Booking Refunded",
+                    message=f"Team Booking #TB-{tb.id} ({tb.package_name}) has been refunded to the customer.",
+                    notification_type=Notification.NotificationType.PAYMENT,
+                )
+        return
+
     booking = refund.booking
+    if not booking:
+        return
     customer = booking.customer
     artist = booking.artist
     artist_user = getattr(artist, "user", None)
@@ -5646,6 +5734,9 @@ def update_payment_refund_status(payment):
     if new_status and payment.status != new_status:
         payment.status = new_status
         payment.save(update_fields=["status", "updated_at"])
+    if new_status in (Payment.Status.REFUNDED, Payment.Status.PARTIALLY_REFUNDED) and payment.team_booking_id:
+        from .collaboration_service import reconcile_team_booking_payouts_on_refund
+        reconcile_team_booking_payouts_on_refund(payment)
     return payment.status
 
 
@@ -5681,6 +5772,7 @@ def initiate_payment_refund(payment, amount=None, reason="", idempotency_key=Non
             refund = Refund.objects.create(
                 payment=locked_payment,
                 booking=locked_payment.booking,
+                team_booking=locked_payment.team_booking,
                 amount=refund_amount,
                 status=Refund.Status.PENDING,
                 reason=reason[:255],
@@ -5694,13 +5786,18 @@ def initiate_payment_refund(payment, amount=None, reason="", idempotency_key=Non
                 auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
             )
 
+        notes_dict = {
+            "payment_id": str(payment.id),
+            "reason": reason[:100],
+        }
+        if payment.booking_id:
+            notes_dict["booking_id"] = str(payment.booking_id)
+        if payment.team_booking_id:
+            notes_dict["team_booking_id"] = str(payment.team_booking_id)
+
         refund_payload = {
             "amount": int(refund_amount * 100),
-            "notes": {
-                "booking_id": str(payment.booking_id),
-                "payment_id": str(payment.id),
-                "reason": reason[:100],
-            }
+            "notes": notes_dict,
         }
 
         logger.info(
@@ -7026,6 +7123,7 @@ def razorpay_webhook_view(request):
                 refund = Refund.objects.create(
                     payment=payment,
                     booking=payment.booking,
+                    team_booking=payment.team_booking,
                     razorpay_refund_id=refund_id or f"rfnd_{payment_id}",
                     amount=amt,
                     status=Refund.Status.PROCESSED,
@@ -9857,6 +9955,9 @@ def _verify_team_booking_payment(payment, payment_id, order_id, signature, reque
                 tb_locked.status = TeamBooking.Status.CONFIRMED
                 tb_locked.save(update_fields=["status", "updated_at"])
 
+                from .collaboration_service import allocate_team_booking_payouts
+                allocate_team_booking_payouts(tb_locked, locked_payment)
+
                 # Dispatches notifications to Customer, Team Owner, and All Participating Artists
                 send_notification_once(
                     user=tb_locked.customer,
@@ -9965,6 +10066,9 @@ def _handle_team_booking_webhook(pay_info, payment_entity, event_id):
                 ])
                 tb_locked.status = TeamBooking.Status.CONFIRMED
                 tb_locked.save(update_fields=["status", "updated_at"])
+
+                from .collaboration_service import allocate_team_booking_payouts
+                allocate_team_booking_payouts(tb_locked, payment)
 
                 send_notification_once(
                     user=tb_locked.customer,
@@ -10301,16 +10405,166 @@ def customer_team_booking_detail_view(request, booking_id):
     )
 
 
-@require_POST
-def customer_team_booking_cancel_view(request, booking_id):
+def _execute_approved_team_cancellation(tb, cancellation, reviewer_user, decision_note=""):
     """
-    POST: Customer cancels a pending or awaiting-payment team booking.
-    Releases all reservations.
+    Executes an approved TeamBooking cancellation atomically:
+    - Marks TeamBooking as CANCELLED and TeamBookingCancellation as APPROVED.
+    - Fails any pending Payment.
+    - Initiates Razorpay refund if payment was SUCCESS and refund_amount > 0.
+    - Notifies customer, team owner, and all participating artists.
+    Returns (refund_success, refund_obj, refund_err).
+    """
+    from .models import TeamBooking, TeamBookingCancellation, Payment, Notification
+
+    now = timezone.now()
+    with transaction.atomic():
+        tb_locked = TeamBooking.objects.select_for_update().get(id=tb.id)
+        cancel_locked = TeamBookingCancellation.objects.select_for_update().get(id=cancellation.id)
+
+        tb_locked.status = TeamBooking.Status.CANCELLED
+        tb_locked.rejection_reason = (cancel_locked.reason or decision_note or "Cancelled")[:500]
+        tb_locked.save(update_fields=["status", "rejection_reason", "updated_at"])
+
+        cancel_locked.status = TeamBookingCancellation.RequestStatus.APPROVED
+        cancel_locked.reviewed_by_user = reviewer_user
+        cancel_locked.reviewed_at = now
+        if decision_note:
+            cancel_locked.decision_note = decision_note[:500]
+        cancel_locked.save(update_fields=["status", "reviewed_by_user", "reviewed_at", "decision_note", "updated_at"])
+
+        payment = Payment.objects.select_for_update().filter(team_booking=tb_locked).first()
+        if payment and payment.status == Payment.Status.PENDING:
+            payment.status = Payment.Status.FAILED
+            payment.save(update_fields=["status", "updated_at"])
+
+    refund_success = False
+    refund_obj = None
+    refund_err = None
+
+    if (
+        cancel_locked.refund_amount > Decimal("0.00")
+        and payment
+        and payment.status == Payment.Status.SUCCESS
+    ):
+        refund_key = f"rfnd_tb_{tb.id}_{payment.transaction_id}_{int(cancel_locked.refund_amount * 100)}"
+        refund_success, refund_obj, refund_err = initiate_payment_refund(
+            payment=payment,
+            amount=cancel_locked.refund_amount,
+            reason=f"Team booking #TB-{tb.id} cancelled: {cancel_locked.reason}"[:255],
+            idempotency_key=refund_key,
+        )
+        if refund_obj:
+            cancel_locked.refund = refund_obj
+            cancel_locked.save(update_fields=["refund", "updated_at"])
+
+    # Notifications to customer, owner, and participating artists
+    customer_name = tb.customer.get_full_name() or tb.customer.username
+    if cancel_locked.refund_amount > Decimal("0.00"):
+        if refund_success and refund_obj and refund_obj.status == Refund.Status.PROCESSED:
+            cust_msg = (
+                f"Your Team Booking #TB-{tb.id} ({tb.package_name}) has been cancelled. "
+                f"Refund of ₹{cancel_locked.refund_amount} has been processed."
+            )
+        elif refund_obj and refund_obj.status == Refund.Status.FAILED:
+            cust_msg = (
+                f"Your Team Booking #TB-{tb.id} ({tb.package_name}) has been cancelled. "
+                f"Refund of ₹{cancel_locked.refund_amount} encountered a gateway issue and can be retried."
+            )
+        else:
+            cust_msg = (
+                f"Your Team Booking #TB-{tb.id} ({tb.package_name}) has been cancelled. "
+                f"Refund of ₹{cancel_locked.refund_amount} has been initiated via Razorpay."
+            )
+    else:
+        cust_msg = f"Your Team Booking #TB-{tb.id} ({tb.package_name}) has been cancelled."
+
+    send_notification_once(
+        user=tb.customer,
+        title="Team Booking Cancelled",
+        message=cust_msg,
+        notification_type=Notification.NotificationType.BOOKING_UPDATE,
+    )
+
+    notified_users = {tb.customer_id}
+    if tb.team.owner and tb.team.owner.user and tb.team.owner.user_id not in notified_users:
+        notified_users.add(tb.team.owner.user_id)
+        send_notification_once(
+            user=tb.team.owner.user,
+            title="Team Booking Cancelled",
+            message=f"Team Booking #TB-{tb.id} ({tb.package_name}) for {customer_name} has been cancelled.",
+            notification_type=Notification.NotificationType.BOOKING_UPDATE,
+        )
+
+    for member in tb.participating_members.select_related("user").all():
+        if member.user and member.user_id not in notified_users:
+            notified_users.add(member.user_id)
+            send_notification_once(
+                user=member.user,
+                title="Team Booking Cancelled",
+                message=f"Team Booking #TB-{tb.id} ({tb.package_name}) on {tb.event_day} has been cancelled.",
+                notification_type=Notification.NotificationType.BOOKING_UPDATE,
+            )
+
+    return refund_success, refund_obj, refund_err
+
+
+@require_GET
+def customer_team_booking_cancel_preview_view(request, booking_id):
+    """
+    GET: Read-only cancellation policy & refund preview for a customer's TeamBooking.
     """
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Authentication required."}, status=401)
 
-    from .models import TeamBooking, Payment, Notification
+    from .models import TeamBooking
+    tb = (
+        TeamBooking.objects.filter(id=booking_id, customer=request.user)
+        .select_related("team", "team__owner", "customer")
+        .first()
+    )
+    if not tb:
+        return JsonResponse({"error": "Team booking not found."}, status=404)
+
+    if tb.status in [
+        TeamBooking.Status.COMPLETED,
+        TeamBooking.Status.CANCELLED,
+        TeamBooking.Status.REJECTED,
+        TeamBooking.Status.EXPIRED,
+    ]:
+        return JsonResponse(
+            {"error": f"Cannot cancel booking with current status: {tb.get_status_display()}."},
+            status=400,
+        )
+
+    calc = calculate_cancellation_refund(tb, cancelled_by="customer")
+    return JsonResponse({
+        "team_booking_id": tb.id,
+        "team_name": tb.team.name,
+        "package_name": tb.package_name,
+        "status": tb.status,
+        "requires_approval": tb.status == TeamBooking.Status.CONFIRMED,
+        "policy_applied": calc["policy_applied"],
+        "refund_percentage": str(calc["refund_percentage"]),
+        "paid_amount": str(calc["paid_amount"]),
+        "refund_amount": str(calc["refund_amount"]),
+        "retained_amount": str(calc["retained_amount"]),
+        "platform_fee": str(calc["platform_fee"]),
+        "artist_payout": str(calc["artist_payout"]),
+        "days_until_event": calc["days_until_event"],
+        "is_eligible_for_refund": calc["is_eligible_for_refund"],
+    })
+
+
+@require_POST
+def customer_team_booking_cancel_view(request, booking_id):
+    """
+    POST: Customer cancels an unpaid team booking immediately, OR submits a
+    cancellation request with a reason for a paid (CONFIRMED) team booking.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+
+    from .models import TeamBooking, TeamBookingCancellation, Notification
     from .collaboration_service import serialize_team_booking
 
     tb = (
@@ -10321,10 +10575,237 @@ def customer_team_booking_cancel_view(request, booking_id):
     if not tb:
         return JsonResponse({"error": "Team booking not found."}, status=404)
 
+    allowed_statuses = [
+        TeamBooking.Status.PENDING_OWNER_REVIEW,
+        TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
+        TeamBooking.Status.AWAITING_PAYMENT,
+        TeamBooking.Status.CONFIRMED,
+    ]
+    if tb.status not in allowed_statuses:
+        return JsonResponse(
+            {"error": f"Cannot cancel booking with current status: {tb.get_status_display()}."},
+            status=400,
+        )
+
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        body = {}
+
+    reason = str(body.get("reason") or "").strip()
+
+    # For CONFIRMED (paid) bookings, require a reason and create a PENDING cancellation request
+    if tb.status == TeamBooking.Status.CONFIRMED:
+        if not reason:
+            return JsonResponse(
+                {"error": "Please provide a reason for requesting cancellation of a confirmed booking."},
+                status=400,
+            )
+
+        with transaction.atomic():
+            tb_locked = TeamBooking.objects.select_for_update().get(id=tb.id)
+            existing_active = TeamBookingCancellation.objects.filter(
+                team_booking=tb_locked,
+                status__in=[
+                    TeamBookingCancellation.RequestStatus.PENDING,
+                    TeamBookingCancellation.RequestStatus.APPROVED,
+                ],
+            ).first()
+            if existing_active:
+                return JsonResponse(
+                    {"error": "A cancellation request is already pending or approved for this booking."},
+                    status=400,
+                )
+
+            calc = calculate_cancellation_refund(tb_locked, cancelled_by="customer")
+            cancellation = TeamBookingCancellation.objects.create(
+                team_booking=tb_locked,
+                cancelled_by=TeamBookingCancellation.CancelledBy.CUSTOMER,
+                requested_by_user=request.user,
+                status=TeamBookingCancellation.RequestStatus.PENDING,
+                reason=reason[:500],
+                policy_applied=calc["policy_applied"],
+                refund_percentage=calc["refund_percentage"],
+                paid_amount=calc["paid_amount"],
+                refund_amount=calc["refund_amount"],
+                retained_amount=calc["retained_amount"],
+                platform_fee=calc["platform_fee"],
+                artist_payout=calc["artist_payout"],
+            )
+
+        if tb.team.owner and tb.team.owner.user:
+            send_notification_once(
+                user=tb.team.owner.user,
+                title="Team Booking Cancellation Requested",
+                message=(
+                    f"Customer '{request.user.get_full_name() or request.user.username}' requested cancellation "
+                    f"for Team Booking #TB-{tb.id} ({tb.package_name}). Reason: {reason[:120]}"
+                ),
+                notification_type=Notification.NotificationType.BOOKING_UPDATE,
+            )
+
+        tb.refresh_from_db()
+        return JsonResponse({
+            "message": "Cancellation request submitted for team owner/admin review.",
+            "cancellation_requested": True,
+            "refund_amount": str(cancellation.refund_amount),
+            "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+        })
+
+    # Unpaid booking: cancel immediately and record approved audit entry
+    reason_final = reason or "Cancelled by customer"
+    with transaction.atomic():
+        tb_locked = TeamBooking.objects.select_for_update().get(id=tb.id)
+        if tb_locked.status == TeamBooking.Status.CANCELLED:
+            return JsonResponse({"error": "Booking is already cancelled."}, status=400)
+
+        existing_active = TeamBookingCancellation.objects.filter(
+            team_booking=tb_locked,
+            status__in=[
+                TeamBookingCancellation.RequestStatus.PENDING,
+                TeamBookingCancellation.RequestStatus.APPROVED,
+            ],
+        ).first()
+        if existing_active:
+            return JsonResponse({"error": "Booking already has an active cancellation."}, status=400)
+
+        calc = calculate_cancellation_refund(tb_locked, cancelled_by="customer")
+        cancellation = TeamBookingCancellation.objects.create(
+            team_booking=tb_locked,
+            cancelled_by=TeamBookingCancellation.CancelledBy.CUSTOMER,
+            requested_by_user=request.user,
+            status=TeamBookingCancellation.RequestStatus.PENDING,
+            reason=reason_final[:500],
+            policy_applied=calc["policy_applied"],
+            refund_percentage=calc["refund_percentage"],
+            paid_amount=calc["paid_amount"],
+            refund_amount=Decimal("0.00"),
+            retained_amount=Decimal("0.00"),
+            platform_fee=Decimal("0.00"),
+            artist_payout=Decimal("0.00"),
+        )
+
+    _execute_approved_team_cancellation(tb, cancellation, request.user, decision_note="Auto-approved unpaid cancellation")
+    tb.refresh_from_db()
+    return JsonResponse(
+        {
+            "message": "Team booking cancelled successfully.",
+            "cancellation_requested": False,
+            "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+        }
+    )
+
+
+@require_POST
+def artist_team_booking_cancel_respond_view(request, team_id, booking_id):
+    """
+    POST: Team Owner approves or rejects a customer's pending cancellation request
+    for a confirmed TeamBooking.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+
+    from .models import CollaborationTeam, TeamBooking, TeamBookingCancellation, Notification
+    from .collaboration_service import serialize_team_booking
+
+    artist = getattr(request.user, "artist_profile", None)
+    if not artist:
+        return JsonResponse({"error": "Artist profile required."}, status=403)
+
+    team = CollaborationTeam.objects.filter(id=team_id, owner=artist).first()
+    if not team:
+        return JsonResponse({"error": "Only the team owner can review cancellation requests."}, status=403)
+
+    tb = TeamBooking.objects.filter(id=booking_id, team=team).select_related("team", "team__owner", "customer").first()
+    if not tb:
+        return JsonResponse({"error": "Team booking not found."}, status=404)
+
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        body = {}
+
+    action = str(body.get("action") or "").strip().lower()
+    decision_note = str(body.get("decision_note") or body.get("note") or "").strip()
+
+    if action not in ("approve", "reject"):
+        return JsonResponse({"error": "Action must be 'approve' or 'reject'."}, status=400)
+
+    pending_cancel = TeamBookingCancellation.objects.filter(
+        team_booking=tb,
+        status=TeamBookingCancellation.RequestStatus.PENDING,
+    ).first()
+    if not pending_cancel:
+        return JsonResponse({"error": "No pending cancellation request found for this booking."}, status=404)
+
+    if action == "reject":
+        with transaction.atomic():
+            c_locked = TeamBookingCancellation.objects.select_for_update().get(id=pending_cancel.id)
+            if c_locked.status != TeamBookingCancellation.RequestStatus.PENDING:
+                return JsonResponse({"error": "Cancellation request was already reviewed."}, status=400)
+            c_locked.status = TeamBookingCancellation.RequestStatus.REJECTED
+            c_locked.reviewed_by_user = request.user
+            c_locked.reviewed_at = timezone.now()
+            c_locked.decision_note = decision_note[:500]
+            c_locked.save(update_fields=["status", "reviewed_by_user", "reviewed_at", "decision_note", "updated_at"])
+
+        send_notification_once(
+            user=tb.customer,
+            title="Cancellation Request Declined",
+            message=(
+                f"Your cancellation request for Team Booking #TB-{tb.id} ({tb.package_name}) was declined by the team owner."
+                + (f" Note: {decision_note}" if decision_note else "")
+            ),
+            notification_type=Notification.NotificationType.BOOKING_UPDATE,
+        )
+        tb.refresh_from_db()
+        return JsonResponse({
+            "message": "Cancellation request declined.",
+            "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+        })
+
+    # Approve cancellation and trigger refund if applicable
+    refund_success, refund_obj, refund_err = _execute_approved_team_cancellation(
+        tb, pending_cancel, request.user, decision_note=decision_note
+    )
+    tb.refresh_from_db()
+    return JsonResponse({
+        "message": "Cancellation approved." + (" Refund initiated." if refund_obj else ""),
+        "refund_success": refund_success,
+        "refund_error": refund_err,
+        "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+    })
+
+
+@require_POST
+def artist_team_booking_cancel_view(request, team_id, booking_id):
+    """
+    POST: Team Owner directly cancels a TeamBooking (including CONFIRMED paid bookings).
+    Owner-initiated cancellation always grants a 100% refund if paid.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+
+    from .models import CollaborationTeam, TeamBooking, TeamBookingCancellation
+    from .collaboration_service import serialize_team_booking
+
+    artist = getattr(request.user, "artist_profile", None)
+    if not artist:
+        return JsonResponse({"error": "Artist profile required."}, status=403)
+
+    team = CollaborationTeam.objects.filter(id=team_id, owner=artist).first()
+    if not team:
+        return JsonResponse({"error": "Only the team owner can cancel team bookings."}, status=403)
+
+    tb = TeamBooking.objects.filter(id=booking_id, team=team).select_related("team", "team__owner", "customer").first()
+    if not tb:
+        return JsonResponse({"error": "Team booking not found."}, status=404)
+
     if tb.status not in [
         TeamBooking.Status.PENDING_OWNER_REVIEW,
         TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
         TeamBooking.Status.AWAITING_PAYMENT,
+        TeamBooking.Status.CONFIRMED,
     ]:
         return JsonResponse(
             {"error": f"Cannot cancel booking with current status: {tb.get_status_display()}."},
@@ -10336,32 +10817,126 @@ def customer_team_booking_cancel_view(request, booking_id):
     except (json.JSONDecodeError, UnicodeDecodeError):
         body = {}
 
-    reason = str(body.get("reason") or "Cancelled by customer").strip()
+    reason = str(body.get("reason") or "Cancelled by team owner").strip()
 
     with transaction.atomic():
-        tb.status = TeamBooking.Status.CANCELLED
-        tb.rejection_reason = reason
-        tb.save(update_fields=["status", "rejection_reason", "updated_at"])
+        tb_locked = TeamBooking.objects.select_for_update().get(id=tb.id)
+        if tb_locked.status == TeamBooking.Status.CANCELLED:
+            return JsonResponse({"error": "Booking is already cancelled."}, status=400)
 
-        payment = getattr(tb, "payment", None)
-        if payment and payment.status == Payment.Status.PENDING:
-            payment.status = Payment.Status.FAILED
-            payment.save(update_fields=["status", "updated_at"])
+        # If a pending customer cancellation request exists, supersede/reject or reuse?
+        # Better: if pending request exists, mark it approved with owner's 100% refund policy or update it.
+        existing_approved = TeamBookingCancellation.objects.filter(
+            team_booking=tb_locked,
+            status=TeamBookingCancellation.RequestStatus.APPROVED,
+        ).first()
+        if existing_approved:
+            return JsonResponse({"error": "Booking already has an approved cancellation."}, status=400)
 
-        if tb.team.owner and tb.team.owner.user:
-            send_notification_once(
-                user=tb.team.owner.user,
-                title="Team Booking Cancelled",
-                message=f"Customer '{request.user.get_full_name() or request.user.username}' cancelled the booking for '{tb.package_name}' on {tb.event_day}.",
-                notification_type=Notification.NotificationType.BOOKING_UPDATE,
+        pending_req = TeamBookingCancellation.objects.select_for_update().filter(
+            team_booking=tb_locked,
+            status=TeamBookingCancellation.RequestStatus.PENDING,
+        ).first()
+
+        calc = calculate_cancellation_refund(tb_locked, cancelled_by="owner")
+        if pending_req:
+            pending_req.cancelled_by = TeamBookingCancellation.CancelledBy.OWNER
+            pending_req.reason = reason[:500]
+            pending_req.policy_applied = calc["policy_applied"]
+            pending_req.refund_percentage = calc["refund_percentage"]
+            pending_req.paid_amount = calc["paid_amount"]
+            pending_req.refund_amount = calc["refund_amount"]
+            pending_req.retained_amount = Decimal("0.00")
+            pending_req.platform_fee = Decimal("0.00")
+            pending_req.artist_payout = Decimal("0.00")
+            pending_req.save()
+            cancellation = pending_req
+        else:
+            cancellation = TeamBookingCancellation.objects.create(
+                team_booking=tb_locked,
+                cancelled_by=TeamBookingCancellation.CancelledBy.OWNER,
+                requested_by_user=request.user,
+                status=TeamBookingCancellation.RequestStatus.PENDING,
+                reason=reason[:500],
+                policy_applied=calc["policy_applied"],
+                refund_percentage=calc["refund_percentage"],
+                paid_amount=calc["paid_amount"],
+                refund_amount=calc["refund_amount"],
+                retained_amount=Decimal("0.00"),
+                platform_fee=Decimal("0.00"),
+                artist_payout=Decimal("0.00"),
             )
 
-    return JsonResponse(
-        {
-            "message": "Team booking cancelled successfully.",
-            "booking": serialize_team_booking(tb, current_user=request.user, request=request),
-        }
+    refund_success, refund_obj, refund_err = _execute_approved_team_cancellation(
+        tb, cancellation, request.user, decision_note="Cancelled by team owner (100% refund policy)"
     )
+    tb.refresh_from_db()
+    return JsonResponse({
+        "message": "Team booking cancelled by owner." + (" Full refund initiated." if refund_obj else ""),
+        "refund_success": refund_success,
+        "refund_error": refund_err,
+        "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+    })
+
+
+@require_POST
+def team_booking_refund_retry_view(request, booking_id):
+    """
+    POST: Retries a FAILED Razorpay refund for a cancelled TeamBooking.
+    Accessible by booking customer, team owner, or staff/admin.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+
+    from .models import TeamBooking, TeamBookingCancellation, Refund
+    from .collaboration_service import serialize_team_booking
+
+    tb = TeamBooking.objects.filter(id=booking_id).select_related("team", "team__owner", "customer").first()
+    if not tb:
+        return JsonResponse({"error": "Team booking not found."}, status=404)
+
+    caller_artist = getattr(request.user, "artist_profile", None)
+    is_owner = bool(caller_artist and tb.team.owner_id == caller_artist.id)
+    is_customer = bool(tb.customer_id == request.user.id)
+    if not (is_customer or is_owner or request.user.is_staff):
+        return JsonResponse({"error": "Unauthorized to retry refund for this booking."}, status=403)
+
+    failed_refund = Refund.objects.filter(team_booking=tb, status=Refund.Status.FAILED).order_by("-created_at").first()
+    if not failed_refund:
+        processed_refund = Refund.objects.filter(team_booking=tb, status=Refund.Status.PROCESSED).first()
+        if processed_refund:
+            return JsonResponse({
+                "message": "Refund has already been processed.",
+                "refund_id": processed_refund.razorpay_refund_id,
+                "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+            })
+        return JsonResponse({"error": "No failed refund found for this team booking."}, status=404)
+
+    success, refund_obj, err = initiate_payment_refund(
+        payment=failed_refund.payment,
+        amount=failed_refund.amount,
+        reason=failed_refund.reason or f"Retry refund for Team Booking #TB-{tb.id}",
+        idempotency_key=failed_refund.idempotency_key,
+    )
+    if refund_obj:
+        TeamBookingCancellation.objects.filter(
+            team_booking=tb,
+            status=TeamBookingCancellation.RequestStatus.APPROVED,
+            refund__isnull=True,
+        ).update(refund=refund_obj)
+
+    tb.refresh_from_db()
+    if not success:
+        return JsonResponse({
+            "error": err or "Refund retry failed at payment gateway.",
+            "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+        }, status=502)
+
+    return JsonResponse({
+        "message": "Refund retry processed successfully.",
+        "refund_id": refund_obj.razorpay_refund_id if refund_obj else None,
+        "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+    })
 
 
 @require_GET
@@ -10414,6 +10989,57 @@ def artist_team_bookings_list_view(request, team_id):
             "count": bookings_qs.count(),
         }
     )
+
+
+@require_GET
+def artist_team_booking_detail_view(request, team_id, booking_id):
+    """
+    GET: Fetch detailed info for a specific team booking.
+    Authorized for the team owner or active members of the team.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+
+    artist = getattr(request.user, "artist_profile", None)
+    if not artist:
+        return JsonResponse({"error": "Only artists can access team booking details."}, status=403)
+
+    from .models import CollaborationTeam, CollaborationTeamMember, TeamBooking
+    from .collaboration_service import serialize_team_booking
+
+    team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
+    if not team:
+        return JsonResponse({"error": "Collaboration team not found."}, status=404)
+
+    is_member = (
+        team.owner_id == artist.id
+        or CollaborationTeamMember.objects.filter(
+            team=team, artist=artist, status=CollaborationTeamMember.Status.ACTIVE
+        ).exists()
+    )
+    if not is_member:
+        return JsonResponse({"error": "You are not authorized to view this team's bookings."}, status=403)
+
+    check_and_expire_team_reservations(team=team)
+
+    tb = (
+        TeamBooking.objects.filter(id=booking_id, team=team)
+        .select_related("team", "team__owner", "customer", "package", "district", "payment", "declined_by_artist")
+        .prefetch_related(
+            "participating_members",
+            "participating_members__category",
+            "member_confirmations",
+            "member_confirmations__artist",
+            "member_confirmations__artist__category",
+        )
+        .first()
+    )
+    if not tb:
+        return JsonResponse({"error": "Team booking not found."}, status=404)
+
+    return JsonResponse({
+        "booking": serialize_team_booking(tb, current_user=request.user, request=request)
+    })
 
 
 @require_POST

@@ -55,6 +55,7 @@ import {
   deleteTeamPortfolioItem,
   reorderTeamPortfolioItems,
   fetchArtistTeamBookings,
+  fetchArtistTeamBookingDetail,
   respondToArtistTeamBooking,
   fetchArtistMemberConfirmations,
   respondToArtistMemberConfirmation,
@@ -63,6 +64,7 @@ import {
   updateTeamPackage,
   deleteTeamPackage,
 } from "../../js/auth";
+import ArtistTeamBookingDetail from "./ArtistTeamBookingDetail";
 import "../../css/ArtistCollaboration.css";
 
 const CATEGORIES = [
@@ -161,6 +163,10 @@ export default function ArtistCollaborationTab({
   const [bookingResponseDialog, setBookingResponseDialog] = useState(null); // { booking, action: 'approve' | 'reject', message: '' }
   const [bookingResponding, setBookingResponding] = useState(false);
   const [bookingResponseError, setBookingResponseError] = useState("");
+  const [selectedBookingDetail, setSelectedBookingDetail] = useState(null);
+  const [bookingDetailLoading, setBookingDetailLoading] = useState(false);
+  const [bookingDetailError, setBookingDetailError] = useState("");
+  const [detailSource, setDetailSource] = useState("team"); // "team" | "confirmations"
 
   // Member Confirmations State (Phase 6 - Participating Artist Confirmation)
   const [memberConfirmations, setMemberConfirmations] = useState([]);
@@ -421,19 +427,47 @@ export default function ArtistCollaborationTab({
     }
   }, []);
 
+  async function openTeamBookingDetail(bookingObj, source = "team") {
+    const teamId = bookingObj?.team?.id || selectedTeamId;
+    const bookingId = bookingObj?.id;
+    setDetailSource(source);
+    setSelectedBookingDetail(bookingObj || null);
+    setBookingDetailError("");
+    if (teamId && bookingId) {
+      setBookingDetailLoading(true);
+      try {
+        const res = await fetchArtistTeamBookingDetail(teamId, bookingId);
+        if (res?.booking) {
+          setSelectedBookingDetail(res.booking);
+        }
+      } catch (err) {
+        setBookingDetailError(err.message || "Failed to load team booking details.");
+      } finally {
+        setBookingDetailLoading(false);
+      }
+    }
+  }
+
   async function handleConfirmBookingResponse() {
-    if (!bookingResponseDialog || !selectedTeamId) return;
+    const targetTeamId = bookingResponseDialog?.booking?.team?.id || selectedTeamId;
+    if (!bookingResponseDialog || !targetTeamId) return;
+    const respondedBookingId = bookingResponseDialog.booking.id;
     setBookingResponding(true);
     setBookingResponseError("");
     try {
       await respondToArtistTeamBooking(
-        selectedTeamId,
-        bookingResponseDialog.booking.id,
+        targetTeamId,
+        respondedBookingId,
         bookingResponseDialog.action,
         bookingResponseDialog.message
       );
       setBookingResponseDialog(null);
-      await loadArtistTeamBookings(selectedTeamId);
+      if (selectedTeamId) {
+        await loadArtistTeamBookings(selectedTeamId);
+      }
+      if (selectedBookingDetail && selectedBookingDetail.id === respondedBookingId) {
+        await openTeamBookingDetail(selectedBookingDetail, detailSource);
+      }
     } catch (err) {
       setBookingResponseError(err.message || "Failed to respond to booking request.");
     } finally {
@@ -443,6 +477,7 @@ export default function ArtistCollaborationTab({
 
   async function handleConfirmMemberConfirmation() {
     if (!confirmationResponseDialog) return;
+    const targetBooking = confirmationResponseDialog.confirmation?.booking;
     setConfirmationResponding(true);
     setConfirmationResponseError("");
     try {
@@ -455,6 +490,9 @@ export default function ArtistCollaborationTab({
       await loadArtistMemberConfirmations();
       if (selectedTeamId) {
         await loadArtistTeamBookings(selectedTeamId);
+      }
+      if (selectedBookingDetail && targetBooking && selectedBookingDetail.id === targetBooking.id) {
+        await openTeamBookingDetail(selectedBookingDetail, detailSource);
       }
     } catch (err) {
       setConfirmationResponseError(err.message || "Failed to respond to confirmation.");
@@ -1207,6 +1245,7 @@ export default function ArtistCollaborationTab({
                   className={`collab-subnav-btn ${teamViewTab === "bookings" ? "active" : ""}`}
                   onClick={() => {
                     setTeamViewTab("bookings");
+                    setSelectedBookingDetail(null);
                     loadArtistTeamBookings(selectedTeamId);
                   }}
                 >
@@ -2042,7 +2081,23 @@ export default function ArtistCollaborationTab({
               )}
 
               {/* TAB CONTENT 4: TEAM BOOKINGS (PHASE 6) */}
-              {teamViewTab === "bookings" && (
+              {teamViewTab === "bookings" && selectedBookingDetail && detailSource === "team" && (
+                <ArtistTeamBookingDetail
+                  booking={selectedBookingDetail}
+                  loading={bookingDetailLoading}
+                  error={bookingDetailError}
+                  onBack={() => setSelectedBookingDetail(null)}
+                  onRetry={() => openTeamBookingDetail(selectedBookingDetail, "team")}
+                  onOwnerRespond={(b, action) =>
+                    setBookingResponseDialog({ booking: b, action, message: "" })
+                  }
+                  onMemberRespond={(conf, action) =>
+                    setConfirmationResponseDialog({ confirmation: conf, action, message: "" })
+                  }
+                />
+              )}
+
+              {teamViewTab === "bookings" && !(selectedBookingDetail && detailSource === "team") && (
                 <div className="collab-team-detail-sections">
                   <div className="collab-members-card">
                     <div className="collab-members-card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2134,28 +2189,38 @@ export default function ArtistCollaborationTab({
                                   </div>
                                 </div>
 
-                                {b.permissions?.can_owner_approve && b.status === "pending_owner_review" && (
-                                  <div style={{ display: "flex", gap: "8px" }}>
-                                    <button
-                                      type="button"
-                                      className="collab-btn-primary"
-                                      style={{ padding: "7px 14px", fontSize: "0.82rem", background: "#10b981", borderColor: "#10b981" }}
-                                      onClick={() => setBookingResponseDialog({ booking: b, action: "approve", message: "" })}
-                                    >
-                                      <Check size={14} />
-                                      <span>Approve Request</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="collab-btn-secondary"
-                                      style={{ padding: "7px 14px", fontSize: "0.82rem", color: "#ef4444", borderColor: "#ef4444" }}
-                                      onClick={() => setBookingResponseDialog({ booking: b, action: "reject", message: "" })}
-                                    >
-                                      <X size={14} />
-                                      <span>Reject</span>
-                                    </button>
-                                  </div>
-                                )}
+                                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                                  <button
+                                    type="button"
+                                    className="collab-btn-secondary"
+                                    style={{ padding: "7px 14px", fontSize: "0.82rem" }}
+                                    onClick={() => openTeamBookingDetail(b, "team")}
+                                  >
+                                    <span>View Details</span>
+                                  </button>
+                                  {b.permissions?.can_owner_approve && b.status === "pending_owner_review" && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="collab-btn-primary"
+                                        style={{ padding: "7px 14px", fontSize: "0.82rem", background: "#10b981", borderColor: "#10b981" }}
+                                        onClick={() => setBookingResponseDialog({ booking: b, action: "approve", message: "" })}
+                                      >
+                                        <Check size={14} />
+                                        <span>Approve Request</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="collab-btn-secondary"
+                                        style={{ padding: "7px 14px", fontSize: "0.82rem", color: "#ef4444", borderColor: "#ef4444" }}
+                                        onClick={() => setBookingResponseDialog({ booking: b, action: "reject", message: "" })}
+                                      >
+                                        <X size={14} />
+                                        <span>Reject</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
                               </div>
 
                               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px", background: "#141414", padding: "12px", borderRadius: "8px", fontSize: "0.84rem", color: "#ccc", marginBottom: "14px" }}>
@@ -2486,7 +2551,25 @@ export default function ArtistCollaborationTab({
       {/* =====================================================================
           TAB 4: BOOKING CONFIRMATIONS (PHASE 6)
           ===================================================================== */}
-      {activeSubTab === "confirmations" && (
+      {activeSubTab === "confirmations" && selectedBookingDetail && detailSource === "confirmations" && (
+        <div className="collab-invitations-view">
+          <ArtistTeamBookingDetail
+            booking={selectedBookingDetail}
+            loading={bookingDetailLoading}
+            error={bookingDetailError}
+            onBack={() => setSelectedBookingDetail(null)}
+            onRetry={() => openTeamBookingDetail(selectedBookingDetail, "confirmations")}
+            onOwnerRespond={(b, action) =>
+              setBookingResponseDialog({ booking: b, action, message: "" })
+            }
+            onMemberRespond={(conf, action) =>
+              setConfirmationResponseDialog({ confirmation: conf, action, message: "" })
+            }
+          />
+        </div>
+      )}
+
+      {activeSubTab === "confirmations" && !(selectedBookingDetail && detailSource === "confirmations") && (
         <div className="collab-invitations-view">
           <div className="collab-invitations-header">
             <div>
@@ -2563,28 +2646,40 @@ export default function ArtistCollaborationTab({
                         </div>
                       </div>
 
-                      {c.can_respond && c.status === "pending" && (
-                        <div style={{ display: "flex", gap: "8px" }}>
-                          <button
-                            type="button"
-                            className="collab-btn-primary"
-                            style={{ padding: "8px 16px", fontSize: "0.84rem", background: "#10b981", borderColor: "#10b981" }}
-                            onClick={() => setConfirmationResponseDialog({ confirmation: c, action: "accept", message: "" })}
-                          >
-                            <Check size={15} />
-                            <span>Accept</span>
-                          </button>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                        {c.booking && (
                           <button
                             type="button"
                             className="collab-btn-secondary"
-                            style={{ padding: "8px 16px", fontSize: "0.84rem", color: "#ef4444", borderColor: "#ef4444" }}
-                            onClick={() => setConfirmationResponseDialog({ confirmation: c, action: "decline", message: "" })}
+                            style={{ padding: "8px 14px", fontSize: "0.84rem" }}
+                            onClick={() => openTeamBookingDetail(c.booking, "confirmations")}
                           >
-                            <X size={15} />
-                            <span>Decline</span>
+                            <span>View Details</span>
                           </button>
-                        </div>
-                      )}
+                        )}
+                        {c.can_respond && c.status === "pending" && (
+                          <>
+                            <button
+                              type="button"
+                              className="collab-btn-primary"
+                              style={{ padding: "8px 16px", fontSize: "0.84rem", background: "#10b981", borderColor: "#10b981" }}
+                              onClick={() => setConfirmationResponseDialog({ confirmation: c, action: "accept", message: "" })}
+                            >
+                              <Check size={15} />
+                              <span>Accept</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="collab-btn-secondary"
+                              style={{ padding: "8px 16px", fontSize: "0.84rem", color: "#ef4444", borderColor: "#ef4444" }}
+                              onClick={() => setConfirmationResponseDialog({ confirmation: c, action: "decline", message: "" })}
+                            >
+                              <X size={15} />
+                              <span>Decline</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
 
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px", background: "#141414", padding: "14px", borderRadius: "8px", fontSize: "0.85rem", color: "#ccc", marginBottom: "12px" }}>

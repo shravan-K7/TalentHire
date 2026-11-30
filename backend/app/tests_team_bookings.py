@@ -28,6 +28,8 @@ from app.models import (
 
 User = get_user_model()
 from app.views import is_artist_date_occupied
+from app.collaboration_service import serialize_team_booking, allocate_team_booking_payouts
+from app.models import TeamBookingArtistPayout
 
 
 class TeamBookingTests(TestCase):
@@ -70,6 +72,7 @@ class TeamBookingTests(TestCase):
             country=cls.india,
             state=cls.kerala,
             district=cls.d_kozhikode,
+            phone="9876543201",
             starting_price=Decimal("12000.00"),
             is_verified=True,
             is_active=True,
@@ -1376,4 +1379,930 @@ class TeamBookingTests(TestCase):
         conf_map = {c["artist_id"]: c["status"] for c in detail_data["member_confirmations"]}
         self.assertEqual(conf_map[self.a_aarav.id], "accepted")
         self.assertEqual(conf_map[self.a_benny.id], "pending")
+
+    def test_customer_unified_bookings_isolation_and_access(self):
+        """
+        Verify tenant isolation and data access for unified customer booking experience:
+        - Customer Rahul receives both individual and team bookings.
+        - Other customer cannot view or manipulate Rahul's individual or team bookings.
+        """
+        event_dt = timezone.now() + datetime.timedelta(days=14)
+
+        # 1. Create Individual Booking for Rahul
+        indiv_booking = Booking.objects.create(
+            customer=self.u_customer,
+            artist=self.a_aarav,
+            event_type="Solo Gig",
+            event_date=event_dt,
+            event_location="Kozhikode Town Hall",
+            customer_budget=Decimal("5000.00"),
+            agreed_price=Decimal("5000.00"),
+            status=Booking.Status.ACCEPTED,
+        )
+
+        # 2. Create Team Booking for Rahul
+        team_booking = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name=self.pkg.name,
+            package_price=self.pkg.starting_price,
+            event_type="Corporate Event",
+            event_date=event_dt,
+            event_day=event_dt.date(),
+            event_location="Kozhikode Beach Resort",
+            status=TeamBooking.Status.PENDING_OWNER_REVIEW,
+        )
+        team_booking.participating_members.set([self.a_aarav, self.a_benny])
+
+        # 3. Rahul fetches both individual dashboard and team bookings
+        self.client.force_login(self.u_customer)
+        res_dashboard = self.client.get("/api/customer/dashboard/")
+        self.assertEqual(res_dashboard.status_code, 200)
+        dashboard_data = res_dashboard.json()
+        rahul_indiv_ids = [b["id"] for b in dashboard_data.get("bookings", [])]
+        self.assertIn(indiv_booking.id, rahul_indiv_ids)
+
+        res_team = self.client.get("/api/customer/team-bookings/")
+        self.assertEqual(res_team.status_code, 200)
+        team_data = res_team.json()
+        rahul_team_ids = [tb["id"] for tb in team_data.get("team_bookings", [])]
+        self.assertIn(team_booking.id, rahul_team_ids)
+
+        # 4. Other customer logs in -> Strict tenant isolation
+        self.client.force_login(self.u_other_customer)
+
+        res_other_dashboard = self.client.get("/api/customer/dashboard/")
+        self.assertEqual(res_other_dashboard.status_code, 200)
+        other_indiv_ids = [b["id"] for b in res_other_dashboard.json().get("bookings", [])]
+        self.assertNotIn(indiv_booking.id, other_indiv_ids)
+
+        res_other_team = self.client.get("/api/customer/team-bookings/")
+        self.assertEqual(res_other_team.status_code, 200)
+        other_team_ids = [tb["id"] for tb in res_other_team.json().get("team_bookings", [])]
+        self.assertNotIn(team_booking.id, other_team_ids)
+
+        # Detail endpoint isolation: unauthorized user gets 403 Forbidden or 404 Not Found
+        res_other_detail = self.client.get(f"/api/customer/team-bookings/{team_booking.id}/")
+        self.assertIn(res_other_detail.status_code, [403, 404])
+
+        # Cancellation endpoint isolation: unauthorized user gets 403 Forbidden or 404 Not Found
+        res_other_cancel = self.client.post(
+            f"/api/customer/team-bookings/{team_booking.id}/cancel/",
+            data=json.dumps({"reason": "Malicious cancellation attempt"}),
+            content_type="application/json",
+        )
+        self.assertIn(res_other_cancel.status_code, [403, 404])
+
+    def test_artist_team_booking_detail_role_based_access_and_payment(self):
+        """
+        Verify artist-side Team Booking Details endpoint:
+        - Owner sees full event details, customer phone, owner permissions, and payment/commission breakdown.
+        - Participating artist sees event details, confirmation status/actions, and payment status/date without owner-only fields.
+        - Non-participating team member sees details without confirmation or owner actions.
+        - Unauthorized artists and customers receive 403 Forbidden.
+        """
+        event_dt = timezone.now() + datetime.timedelta(days=25)
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name=self.pkg.name,
+            package_category=self.cat_band.name,
+            package_price=Decimal("25000.00"),
+            package_duration_minutes=120,
+            package_duration_display="2 hours",
+            package_inclusions=["Sound System", "Lighting"],
+            event_type="Wedding Reception",
+            event_date=event_dt,
+            event_day=event_dt.date(),
+            event_location="Kozhikode, Kerala",
+            event_address="123 Beach Road, Kozhikode",
+            venue_name="Sea View Convention Center",
+            city="Kozhikode",
+            state="Kerala",
+            district=self.d_kozhikode,
+            customer_phone="9876543210",
+            expected_audience_size=300,
+            performance_duration="2 hours",
+            additional_requirements="Wireless mics needed",
+            customer_message="Excited to have your team!",
+            status=TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS,
+            owner_reviewed_at=timezone.now(),
+            owner_response_message="Happy to perform!",
+        )
+        tb.participating_members.set([self.a_aarav, self.a_benny])
+        tb.participating_members_snapshot = [
+            {"id": self.a_aarav.id, "stage_name": self.a_aarav.stage_name, "category": "Singers"},
+            {"id": self.a_benny.id, "stage_name": self.a_benny.stage_name, "category": "DJs"},
+        ]
+        tb.save()
+
+        TeamBookingMemberConfirmation.objects.create(
+            team_booking=tb,
+            artist=self.a_aarav,
+            status=TeamBookingMemberConfirmation.Status.ACCEPTED,
+            responded_at=timezone.now(),
+            response_message="Owner confirmed",
+        )
+        TeamBookingMemberConfirmation.objects.create(
+            team_booking=tb,
+            artist=self.a_benny,
+            status=TeamBookingMemberConfirmation.Status.PENDING,
+        )
+
+        # Create successful payment record
+        Payment.objects.create(
+            team_booking=tb,
+            amount=Decimal("25000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("2000.00"),
+            artist_amount=Decimal("23000.00"),
+            razorpay_order_id="order_test_detail_123",
+            transaction_id="pay_test_detail_456",
+            status=Payment.Status.SUCCESS,
+        )
+
+        detail_url = f"/api/artist/teams/{self.team.id}/bookings/{tb.id}/"
+
+        # 1. Team Owner view
+        self.client.force_login(self.u_aarav)
+        res_owner = self.client.get(detail_url)
+        self.assertEqual(res_owner.status_code, 200, res_owner.content.decode("utf-8", errors="ignore"))
+        owner_data = res_owner.json()["booking"]
+        self.assertEqual(owner_data["id"], tb.id)
+        self.assertEqual(owner_data["event"]["venue_name"], "Sea View Convention Center")
+        self.assertEqual(owner_data["event"]["address"], "123 Beach Road, Kozhikode")
+        self.assertEqual(owner_data["event"]["city"], "Kozhikode")
+        self.assertEqual(owner_data["event"]["district_name"], "Kozhikode")
+        self.assertEqual(owner_data["event"]["state"], "Kerala")
+        self.assertEqual(owner_data["event"]["expected_audience_size"], 300)
+        self.assertEqual(owner_data["event"]["additional_requirements"], "Wireless mics needed")
+        self.assertEqual(owner_data["event"]["customer_message"], "Excited to have your team!")
+        self.assertEqual(owner_data["customer"]["phone"], "9876543210")
+        self.assertTrue(owner_data["permissions"]["is_owner"])
+        self.assertEqual(owner_data["payment"]["transaction_id"], "pay_test_detail_456")
+        self.assertEqual(owner_data["payment"]["razorpay_payment_id"], "pay_test_detail_456")
+        self.assertEqual(owner_data["payment"]["commission_amount"], 2000.0)
+        self.assertEqual(owner_data["payment"]["artist_amount"], 23000.0)
+        self.assertIsNotNone(owner_data["payment"]["paid_at"])
+        self.assertEqual(len(owner_data["member_confirmations"]), 2)
+
+        # 2. Participating Artist (Benny) view - can view owner and participating artists' contact details, not customer phone
+        self.client.force_login(self.u_benny)
+        res_benny = self.client.get(detail_url)
+        self.assertEqual(res_benny.status_code, 200)
+        benny_data = res_benny.json()["booking"]
+        self.assertTrue(benny_data["permissions"]["is_participating"])
+        self.assertTrue(benny_data["permissions"]["can_confirm"])
+        self.assertFalse(benny_data["permissions"]["is_owner"])
+        self.assertFalse(benny_data["permissions"]["can_owner_approve"])
+        self.assertEqual(benny_data["customer"]["phone"], "")
+        self.assertIsNotNone(benny_data["owner_contact"])
+        self.assertEqual(benny_data["owner_contact"]["phone"], self.a_aarav.phone)
+        # Check participating member phone numbers are present
+        benny_part_phones = [m.get("phone") for m in benny_data["participating_members"] if m.get("id") == self.a_aarav.id]
+        self.assertIn(self.a_aarav.phone, benny_part_phones)
+        self.assertEqual(benny_data["payment"]["status"], "success")
+        self.assertEqual(benny_data["payment"]["amount"], 25000.0)
+        self.assertIsNotNone(benny_data["payment"]["paid_at"])
+        self.assertNotIn("commission_amount", benny_data["payment"])
+        self.assertNotIn("razorpay_order_id", benny_data["payment"])
+
+        # 3. Non-participating active team member (Chitra) view
+        self.client.force_login(self.u_chitra)
+        res_chitra = self.client.get(detail_url)
+        self.assertEqual(res_chitra.status_code, 200)
+        chitra_data = res_chitra.json()["booking"]
+        self.assertFalse(chitra_data["permissions"]["is_participating"])
+        self.assertFalse(chitra_data["permissions"]["can_confirm"])
+        self.assertFalse(chitra_data["permissions"]["can_owner_approve"])
+        self.assertEqual(chitra_data["customer"]["phone"], "")
+
+        # 4. Unauthorized unrelated artist (Dev) -> 403 Forbidden
+        self.client.force_login(self.u_dev)
+        res_dev = self.client.get(detail_url)
+        self.assertEqual(res_dev.status_code, 403)
+
+        # 5. Unauthorized customer -> 403 Forbidden
+        self.client.force_login(self.u_other_customer)
+        res_cust = self.client.get(detail_url)
+        self.assertEqual(res_cust.status_code, 403)
+
+    def test_team_booking_commission_and_equal_share_math(self):
+        """
+        Verify exact Decimal & integer-paise calculation for ₹9,999, ₹10,000, and ₹15,000
+        across 1, 2, 3, and 4 participating artists.
+        """
+        from app.collaboration_service import calculate_team_booking_commission_and_shares
+
+        amounts = [Decimal("9999.00"), Decimal("10000.00"), Decimal("15000.00")]
+        for amt in amounts:
+            expected_comm = (amt * Decimal("0.08")).quantize(Decimal("0.01"))
+            expected_pool = amt - expected_comm
+            for count in [1, 2, 3, 4]:
+                total, comm, pool, shares = calculate_team_booking_commission_and_shares(amt, count)
+                self.assertEqual(total, amt)
+                self.assertEqual(comm, expected_comm)
+                self.assertEqual(pool, expected_pool)
+                self.assertEqual(len(shares), count)
+                self.assertEqual(sum(shares, Decimal("0.00")), expected_pool)
+
+        # Explicit fractional paise check: ₹10,000 -> 92% pool = ₹9,200.00 / 3 artists
+        _, _, pool_10k, shares_3 = calculate_team_booking_commission_and_shares(Decimal("10000.00"), 3)
+        self.assertEqual(pool_10k, Decimal("9200.00"))
+        self.assertEqual(shares_3, [Decimal("3066.67"), Decimal("3066.67"), Decimal("3066.66")])
+
+    @patch("app.views.razorpay.Client")
+    def test_team_booking_payout_allocation_on_payment_verification(self, mock_razorpay_cls):
+        """
+        Verify payout allocation after successful payment verification:
+        - Created only after payment verification (not before).
+        - Excludes non-participating members.
+        - Includes owner only when owner is a participating artist.
+        - Repeated verification does not create duplicate payout records.
+        - Payout status remains PENDING when customer payment is SUCCESS.
+        - Later team/package changes do not affect existing payout snapshots.
+        """
+        from app.models import TeamBookingArtistPayout
+        from app.collaboration_service import serialize_team_booking, allocate_team_booking_payouts
+
+        mock_client = MagicMock()
+        mock_razorpay_cls.return_value = mock_client
+        mock_client.utility.verify_payment_signature.return_value = None
+        mock_client.payment.fetch.return_value = {
+            "id": "pay_equal_share_10000",
+            "order_id": "order_equal_share_10000",
+            "amount": 1000000,
+            "currency": "INR",
+            "status": "captured",
+            "created_at": int(timezone.now().timestamp()),
+        }
+
+        event_dt = timezone.now() + datetime.timedelta(days=30)
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Trio Package",
+            package_price=Decimal("10000.00"),
+            event_type="Gala Night",
+            event_date=event_dt,
+            event_day=event_dt.date(),
+            event_location="Kozhikode",
+            status=TeamBooking.Status.AWAITING_PAYMENT,
+            payment_deadline=timezone.now() + datetime.timedelta(hours=12),
+        )
+        # 3 participating artists (Aarav [owner], Benny, Chitra); Dev is NOT participating
+        tb.participating_members.set([self.a_aarav, self.a_benny, self.a_chitra])
+
+        payment = Payment.objects.create(
+            team_booking=tb,
+            amount=Decimal("10000.00"),
+            razorpay_order_id="order_equal_share_10000",
+            status=Payment.Status.PENDING,
+        )
+
+        # Before verification: no payouts exist
+        self.assertEqual(TeamBookingArtistPayout.objects.filter(team_booking=tb).count(), 0)
+
+        self.client.force_login(self.u_customer)
+        verify_payload = {
+            "razorpay_order_id": "order_equal_share_10000",
+            "razorpay_payment_id": "pay_equal_share_10000",
+            "razorpay_signature": "sig_valid",
+        }
+        res1 = self.client.post(
+            "/api/payments/verify/",
+            data=json.dumps(verify_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(res1.status_code, 200)
+
+        payouts = list(TeamBookingArtistPayout.objects.filter(team_booking=tb).order_by("artist_id"))
+        self.assertEqual(len(payouts), 3)
+        self.assertEqual(sum(p.allocated_amount for p in payouts), Decimal("9200.00"))
+        self.assertEqual(
+            [p.allocated_amount for p in payouts],
+            [Decimal("3066.67"), Decimal("3066.67"), Decimal("3066.66")],
+        )
+        # Payout status stays PENDING even though customer payment is SUCCESS
+        for p in payouts:
+            self.assertEqual(p.payout_status, TeamBookingArtistPayout.Status.PENDING)
+            self.assertIn(p.artist_id, [self.a_aarav.id, self.a_benny.id, self.a_chitra.id])
+        self.assertFalse(
+            TeamBookingArtistPayout.objects.filter(team_booking=tb, artist=self.a_dev).exists()
+        )
+
+        # Repeated verification (idempotency) does not duplicate payout records
+        res2 = self.client.post(
+            "/api/payments/verify/",
+            data=json.dumps(verify_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(TeamBookingArtistPayout.objects.filter(team_booking=tb).count(), 3)
+
+        # Role-based serializer visibility & artist dashboard earnings check
+        benny_serialized = serialize_team_booking(tb, current_user=self.u_benny)
+        self.assertIsNotNone(benny_serialized["my_payout"])
+        self.assertEqual(benny_serialized["my_payout"]["allocated_amount"], "3066.67")
+        self.assertEqual(benny_serialized["my_payout"]["payout_status"], "pending")
+        self.assertEqual(benny_serialized["artist_payouts"], [])
+
+        owner_serialized = serialize_team_booking(tb, current_user=self.u_aarav)
+        self.assertEqual(len(owner_serialized["artist_payouts"]), 3)
+
+        self.client.force_login(self.u_benny)
+        res_dash = self.client.get("/api/artist/dashboard/")
+        self.assertEqual(res_dash.status_code, 200)
+        tb_pay_entries = [
+            p for p in res_dash.json().get("payments", []) if p.get("is_team_booking") and p.get("booking_id") == tb.id
+        ]
+        self.assertEqual(len(tb_pay_entries), 1)
+        self.assertEqual(tb_pay_entries[0]["artist_amount"], "3066.67")
+        self.assertEqual(tb_pay_entries[0]["payout_status"], "pending")
+
+        # Scenario 2: Owner NOT participating -> owner gets no payout record
+        event_dt2 = timezone.now() + datetime.timedelta(days=35)
+        tb_no_owner = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Duo Package",
+            package_price=Decimal("15000.00"),
+            event_type="Private Party",
+            event_date=event_dt2,
+            event_day=event_dt2.date(),
+            event_location="Kannur",
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        tb_no_owner.participating_members.set([self.a_benny, self.a_chitra])
+        pay_no_owner = Payment.objects.create(
+            team_booking=tb_no_owner,
+            amount=Decimal("15000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("1200.00"),
+            artist_amount=Decimal("13800.00"),
+            razorpay_order_id="order_no_owner_15k",
+            transaction_id="pay_no_owner_15k",
+            status=Payment.Status.SUCCESS,
+        )
+        created_no_owner = allocate_team_booking_payouts(tb_no_owner, pay_no_owner)
+        self.assertEqual(len(created_no_owner), 2)
+        self.assertEqual([p.allocated_amount for p in created_no_owner], [Decimal("6900.00"), Decimal("6900.00")])
+        self.assertFalse(
+            TeamBookingArtistPayout.objects.filter(team_booking=tb_no_owner, artist=self.a_aarav).exists()
+        )
+        owner_view_no_part = serialize_team_booking(tb_no_owner, current_user=self.u_aarav)
+        self.assertIsNone(owner_view_no_part["my_payout"])
+        self.assertEqual(len(owner_view_no_part["artist_payouts"]), 2)
+
+    def test_role_based_contact_visibility(self):
+        """
+        Verify role-based contact sharing rules:
+        1. Customer: Can see ONLY the team owner's phone number, but ONLY AFTER the owner
+           and ALL selected participating artists accept the booking.
+        2. Team Owner: After approving the booking, can see the customer's phone number
+           and all participating artists' phone numbers.
+        3. Participating Artist: After owner approval, can see the owner's phone number
+           and all other participating artists' phone numbers (NOT customer phone).
+        4. Non-participating members: Cannot see any booking-related contact numbers.
+        5. Unrelated users: Cannot see any booking-related contact numbers.
+        6. Revocation: Access revoked after rejection, cancellation, and expiry.
+        """
+        # Ensure artist phone numbers exist on fixtures
+        self.a_benny.phone = "9876543202"
+        self.a_benny.save(update_fields=["phone"])
+
+        event_dt = timezone.now() + datetime.timedelta(days=20)
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Trio Rock",
+            package_price=Decimal("30000.00"),
+            event_type="College Fest",
+            event_date=event_dt,
+            event_day=event_dt.date(),
+            event_location="Kochi Arena",
+            customer_phone="9876543210",
+            status=TeamBooking.Status.PENDING_OWNER_REVIEW,
+        )
+        tb.participating_members.set([self.a_aarav, self.a_benny])
+
+        # Step 1: Pre-approval (PENDING_OWNER_REVIEW) -> contacts locked for everyone
+        cust_view = serialize_team_booking(tb, current_user=self.u_customer)
+        self.assertFalse(cust_view["contact_sharing_active"])
+        self.assertIsNone(cust_view["owner_contact"])
+        self.assertEqual(cust_view["customer"]["phone"], "9876543210")  # Customer sees their own phone
+
+        owner_view = serialize_team_booking(tb, current_user=self.u_aarav)
+        self.assertFalse(owner_view["contact_sharing_active"])
+        self.assertIsNone(owner_view["owner_contact"])
+        self.assertEqual(owner_view["customer"]["phone"], "")  # Owner cannot view customer phone yet
+        # Participating members' phone numbers are hidden pre-approval
+        for m in owner_view["participating_members"]:
+            self.assertEqual(m.get("phone"), "")
+
+        part_view = serialize_team_booking(tb, current_user=self.u_benny)
+        self.assertFalse(part_view["contact_sharing_active"])
+        self.assertIsNone(part_view["owner_contact"])
+        self.assertEqual(part_view["customer"]["phone"], "")
+        for m in part_view["participating_members"]:
+            self.assertEqual(m.get("phone"), "")
+
+        # Step 2: Owner Approves -> status moves to PENDING_MEMBER_CONFIRMATIONS
+        # TeamBookingMemberConfirmation created:
+        conf_benny = TeamBookingMemberConfirmation.objects.create(
+            team_booking=tb,
+            artist=self.a_benny,
+            status=TeamBookingMemberConfirmation.Status.PENDING,
+        )
+        tb.status = TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS
+        tb.save()
+
+        # Customer view: CANNOT see owner's contact info yet, because Benny has NOT accepted yet
+        cust_view2 = serialize_team_booking(tb, current_user=self.u_customer)
+        self.assertFalse(cust_view2["contact_sharing_active"])
+        self.assertIsNone(cust_view2["owner_contact"])
+        for member in cust_view2["participating_members"]:
+            self.assertEqual(member.get("phone"), "")
+
+        # Team Owner view: CAN see customer's phone and all participating artists' phone numbers
+        owner_view2 = serialize_team_booking(tb, current_user=self.u_aarav)
+        self.assertTrue(owner_view2["contact_sharing_active"])
+        self.assertEqual(owner_view2["customer"]["phone"], "9876543210")
+        owner_part_phones = {m["id"]: m.get("phone") for m in owner_view2["participating_members"]}
+        self.assertEqual(owner_part_phones.get(self.a_benny.id), "9876543202")
+        self.assertEqual(owner_part_phones.get(self.a_aarav.id), "9876543201")
+
+        # Participating Artist (Benny) view: CAN see owner's phone and participating artists' phone numbers
+        # But CANNOT see customer's phone number!
+        part_view2 = serialize_team_booking(tb, current_user=self.u_benny)
+        self.assertTrue(part_view2["contact_sharing_active"])
+        self.assertIsNotNone(part_view2["owner_contact"])
+        self.assertEqual(part_view2["owner_contact"]["phone"], self.a_aarav.phone)
+        self.assertEqual(part_view2["customer"]["phone"], "")  # NOT visible to participating artist
+        part_phones = {m["id"]: m.get("phone") for m in part_view2["participating_members"]}
+        self.assertEqual(part_phones.get(self.a_benny.id), "9876543202")
+        self.assertEqual(part_phones.get(self.a_aarav.id), "9876543201")
+
+        # Non-participating team member (Chitra) view: CANNOT see ANY contact numbers
+        non_part_view = serialize_team_booking(tb, current_user=self.u_chitra)
+        self.assertFalse(non_part_view["contact_sharing_active"])
+        self.assertIsNone(non_part_view["owner_contact"])
+        self.assertEqual(non_part_view["customer"]["phone"], "")
+        for m in non_part_view["participating_members"]:
+            self.assertEqual(m.get("phone"), "")
+
+        # Unrelated artist (Dev) view: CANNOT see ANY contact numbers
+        dev_view = serialize_team_booking(tb, current_user=self.u_dev)
+        self.assertFalse(dev_view["contact_sharing_active"])
+        self.assertIsNone(dev_view["owner_contact"])
+        self.assertEqual(dev_view["customer"]["phone"], "")
+        for m in dev_view["participating_members"]:
+            self.assertEqual(m.get("phone"), "")
+
+        # Step 3: Benny Accepts -> All members accepted -> status moves to AWAITING_PAYMENT
+        conf_benny.status = TeamBookingMemberConfirmation.Status.ACCEPTED
+        conf_benny.save()
+        tb.status = TeamBooking.Status.AWAITING_PAYMENT
+        tb.save()
+
+        # Customer view: NOW CAN see owner's phone number!
+        cust_view3 = serialize_team_booking(tb, current_user=self.u_customer)
+        self.assertTrue(cust_view3["contact_sharing_active"])
+        self.assertIsNotNone(cust_view3["owner_contact"])
+        self.assertEqual(cust_view3["owner_contact"]["phone"], self.a_aarav.phone)
+        # Customer still CANNOT see other participating artists' phone numbers
+        for m in cust_view3["participating_members"]:
+            self.assertEqual(m.get("phone"), "")
+
+        # Step 4: Moves to CONFIRMED and COMPLETED -> contacts remain visible
+        for st in [TeamBooking.Status.CONFIRMED, TeamBooking.Status.COMPLETED]:
+            tb.status = st
+            tb.save()
+            v = serialize_team_booking(tb, current_user=self.u_customer)
+            self.assertTrue(v["contact_sharing_active"], f"Failed customer view on status {st}")
+            self.assertIsNotNone(v["owner_contact"])
+            self.assertEqual(v["owner_contact"]["phone"], self.a_aarav.phone)
+
+            ov = serialize_team_booking(tb, current_user=self.u_aarav)
+            self.assertEqual(ov["customer"]["phone"], "9876543210")
+
+            pv = serialize_team_booking(tb, current_user=self.u_benny)
+            self.assertEqual(pv["owner_contact"]["phone"], self.a_aarav.phone)
+            self.assertEqual(pv["customer"]["phone"], "")
+
+        # Step 5: Status becomes REJECTED or CANCELLED -> contact access revoked for everyone
+        for st in [TeamBooking.Status.REJECTED, TeamBooking.Status.CANCELLED]:
+            tb.status = st
+            tb.save()
+            v = serialize_team_booking(tb, current_user=self.u_customer)
+            self.assertFalse(v["contact_sharing_active"], f"Should be revoked for customer on {st}")
+            self.assertIsNone(v["owner_contact"])
+
+            ov = serialize_team_booking(tb, current_user=self.u_aarav)
+            self.assertFalse(ov["contact_sharing_active"], f"Should be revoked for owner on {st}")
+            self.assertEqual(ov["customer"]["phone"], "")
+            for m in ov["participating_members"]:
+                self.assertEqual(m.get("phone"), "")
+
+            pv = serialize_team_booking(tb, current_user=self.u_benny)
+            self.assertFalse(pv["contact_sharing_active"], f"Should be revoked for member on {st}")
+            self.assertIsNone(pv["owner_contact"])
+            for m in pv["participating_members"]:
+                self.assertEqual(m.get("phone"), "")
+
+        # Step 6: Expired booking (payment_deadline in past) -> contact access revoked for everyone
+        tb.status = TeamBooking.Status.AWAITING_PAYMENT
+        tb.payment_deadline = timezone.now() - datetime.timedelta(hours=1)
+        tb.save()
+        exp_view = serialize_team_booking(tb, current_user=self.u_customer)
+        self.assertTrue(exp_view["is_expired"])
+        self.assertFalse(exp_view["contact_sharing_active"])
+        self.assertIsNone(exp_view["owner_contact"])
+
+        exp_owner = serialize_team_booking(tb, current_user=self.u_aarav)
+        self.assertFalse(exp_owner["contact_sharing_active"])
+        self.assertEqual(exp_owner["customer"]["phone"], "")
+        for m in exp_owner["participating_members"]:
+            self.assertEqual(m.get("phone"), "")
+
+        exp_part = serialize_team_booking(tb, current_user=self.u_benny)
+        self.assertFalse(exp_part["contact_sharing_active"])
+        self.assertIsNone(exp_part["owner_contact"])
+        for m in exp_part["participating_members"]:
+            self.assertEqual(m.get("phone"), "")
+
+    def test_team_cancellation_policy_calculations(self):
+        """
+        Verify cancellation policy refund calculations for TeamBookings:
+        - Customer > 7 days: 100% refund
+        - Customer 3-7 days: 50% refund, retained divided 8% platform / 92% artist pool
+        - Customer < 3 days: 0% refund, 100% retained (8% platform / 92% artist pool)
+        - Owner / Admin cancellation: 100% refund regardless of lead time
+        """
+        from app.cancellation_policy import calculate_cancellation_refund
+
+        now = timezone.now()
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Policy Pack",
+            package_price=Decimal("20000.00"),
+            event_type="Wedding",
+            event_date=now + datetime.timedelta(days=10),
+            event_day=(now + datetime.timedelta(days=10)).date(),
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        Payment.objects.create(
+            team_booking=tb,
+            amount=Decimal("20000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("1600.00"),
+            artist_amount=Decimal("18400.00"),
+            razorpay_order_id="order_pol_1",
+            transaction_id="pay_pol_1",
+            status=Payment.Status.SUCCESS,
+        )
+
+        # > 7 days -> 100%
+        c100 = calculate_cancellation_refund(tb, cancelled_by="customer", cancel_time=now)
+        self.assertEqual(c100["refund_percentage"], Decimal("100.00"))
+        self.assertEqual(c100["refund_amount"], Decimal("20000.00"))
+        self.assertEqual(c100["retained_amount"], Decimal("0.00"))
+
+        # 5 days -> 50%
+        tb.event_date = now + datetime.timedelta(days=5)
+        c50 = calculate_cancellation_refund(tb, cancelled_by="customer", cancel_time=now)
+        self.assertEqual(c50["refund_percentage"], Decimal("50.00"))
+        self.assertEqual(c50["refund_amount"], Decimal("10000.00"))
+        self.assertEqual(c50["retained_amount"], Decimal("10000.00"))
+        self.assertEqual(c50["platform_fee"], Decimal("800.00"))
+        self.assertEqual(c50["artist_payout"], Decimal("9200.00"))
+
+        # 1 day -> 0% for customer, 100% for owner and admin
+        tb.event_date = now + datetime.timedelta(days=1)
+        c0 = calculate_cancellation_refund(tb, cancelled_by="customer", cancel_time=now)
+        self.assertEqual(c0["refund_percentage"], Decimal("0.00"))
+        self.assertEqual(c0["refund_amount"], Decimal("0.00"))
+        self.assertEqual(c0["retained_amount"], Decimal("20000.00"))
+        self.assertEqual(c0["platform_fee"], Decimal("1600.00"))
+        self.assertEqual(c0["artist_payout"], Decimal("18400.00"))
+
+        c_owner = calculate_cancellation_refund(tb, cancelled_by="owner", cancel_time=now)
+        self.assertEqual(c_owner["refund_percentage"], Decimal("100.00"))
+        self.assertEqual(c_owner["refund_amount"], Decimal("20000.00"))
+
+        c_admin = calculate_cancellation_refund(tb, cancelled_by="admin", cancel_time=now)
+        self.assertEqual(c_admin["refund_percentage"], Decimal("100.00"))
+        self.assertEqual(c_admin["refund_amount"], Decimal("20000.00"))
+
+    @patch("razorpay.Client")
+    def test_team_booking_partial_refund_and_payout_reconciliation(self, mock_client_cls):
+        """
+        End-to-end test for customer cancellation request (50% refund at 5 days out),
+        duplicate request blocking, owner approval, Razorpay refund call,
+        commission & TeamBookingArtistPayout reconciliation, and notifications.
+        """
+        from app.models import TeamBookingCancellation, Refund
+
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.payment.refund.return_value = {
+            "id": "rfnd_team_50pct",
+            "status": "processed",
+            "amount": 1500000,
+        }
+
+        event_dt = timezone.now() + datetime.timedelta(days=5)
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Partial Refund Pack",
+            package_price=Decimal("30000.00"),
+            event_type="Concert",
+            event_date=event_dt,
+            event_day=event_dt.date(),
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        tb.participating_members.set([self.a_aarav, self.a_benny, self.a_chitra])
+        payment = Payment.objects.create(
+            team_booking=tb,
+            amount=Decimal("30000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("2400.00"),
+            artist_amount=Decimal("27600.00"),
+            razorpay_order_id="order_tb_50pct",
+            transaction_id="pay_tb_50pct",
+            status=Payment.Status.SUCCESS,
+        )
+        allocate_team_booking_payouts(tb, payment)
+
+        # 1. Customer preview
+        self.client.force_login(self.u_customer)
+        prev_res = self.client.get(f"/api/customer/team-bookings/{tb.id}/cancel/preview/")
+        self.assertEqual(prev_res.status_code, 200)
+        self.assertEqual(prev_res.json()["refund_percentage"], "50.00")
+        self.assertEqual(prev_res.json()["refund_amount"], "15000.00")
+        self.assertTrue(prev_res.json()["requires_approval"])
+
+        # 2. Empty reason blocked for CONFIRMED booking
+        bad_res = self.client.post(
+            f"/api/customer/team-bookings/{tb.id}/cancel/",
+            data=json.dumps({"reason": ""}),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+
+        # 3. Valid cancellation request
+        req_res = self.client.post(
+            f"/api/customer/team-bookings/{tb.id}/cancel/",
+            data=json.dumps({"reason": "Venue postponed"}),
+            content_type="application/json",
+        )
+        self.assertEqual(req_res.status_code, 200)
+        self.assertTrue(req_res.json()["cancellation_requested"])
+
+        # 4. Duplicate cancellation request blocked
+        dup_res = self.client.post(
+            f"/api/customer/team-bookings/{tb.id}/cancel/",
+            data=json.dumps({"reason": "Duplicate request"}),
+            content_type="application/json",
+        )
+        self.assertEqual(dup_res.status_code, 400)
+
+        # 5. Non-owner artist (Benny) cannot approve cancellation request
+        self.client.force_login(self.u_benny)
+        unauth_res = self.client.post(
+            f"/api/artist/teams/{self.team.id}/bookings/{tb.id}/cancellation/respond/",
+            data=json.dumps({"action": "approve"}),
+            content_type="application/json",
+        )
+        self.assertEqual(unauth_res.status_code, 403)
+
+        # 6. Team Owner approves cancellation -> triggers 50% Razorpay refund & payout reconciliation
+        self.client.force_login(self.u_aarav)
+        app_res = self.client.post(
+            f"/api/artist/teams/{self.team.id}/bookings/{tb.id}/cancellation/respond/",
+            data=json.dumps({"action": "approve", "decision_note": "Approved per policy"}),
+            content_type="application/json",
+        )
+        self.assertEqual(app_res.status_code, 200)
+        self.assertTrue(app_res.json()["refund_success"])
+        mock_client.payment.refund.assert_called_once()
+
+        tb.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(tb.status, TeamBooking.Status.CANCELLED)
+        self.assertEqual(payment.status, Payment.Status.PARTIALLY_REFUNDED)
+        # Reconciled 8% commission and 92% artist pool on retained ₹15,000 -> ₹1,200 & ₹13,800
+        self.assertEqual(payment.commission_amount, Decimal("1200.00"))
+        self.assertEqual(payment.artist_amount, Decimal("13800.00"))
+
+        payouts = list(TeamBookingArtistPayout.objects.filter(team_booking=tb).order_by("artist_id"))
+        self.assertEqual(len(payouts), 3)
+        self.assertEqual(sum(p.allocated_amount for p in payouts), Decimal("13800.00"))
+        for p in payouts:
+            self.assertEqual(p.allocated_amount, Decimal("4600.00"))
+            self.assertEqual(p.payout_status, TeamBookingArtistPayout.Status.PENDING)  # Never auto-paid
+
+        refund_obj = Refund.objects.get(team_booking=tb)
+        self.assertEqual(refund_obj.razorpay_refund_id, "rfnd_team_50pct")
+        self.assertEqual(refund_obj.status, Refund.Status.PROCESSED)
+
+        cancel_obj = TeamBookingCancellation.objects.get(team_booking=tb)
+        self.assertEqual(cancel_obj.status, TeamBookingCancellation.RequestStatus.APPROVED)
+        self.assertEqual(cancel_obj.refund, refund_obj)
+
+        # Notifications dispatched to customer, owner, and participating members
+        self.assertTrue(Notification.objects.filter(user=self.u_customer, title="Team Booking Refund Processed").exists())
+        self.assertTrue(Notification.objects.filter(user=self.u_aarav, title="Team Booking Refunded").exists())
+        self.assertTrue(Notification.objects.filter(user=self.u_benny, title="Team Booking Refunded").exists())
+
+    @patch("razorpay.Client")
+    def test_gateway_failure_retry_and_webhook_reconciliation(self, mock_client_cls):
+        """
+        Verify:
+        1. Gateway failure leaves Refund as FAILED, Payment as SUCCESS, and Payouts intact (PENDING).
+        2. Retry succeeds via team_booking_refund_retry_view when gateway recovers.
+        3. Webhook refund.processed reconciles pending/webhook refunds idempotently.
+        """
+        from app.models import Refund, ProcessedWebhookEvent
+        import hmac, hashlib
+        from django.conf import settings
+
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.payment.refund.side_effect = Exception("Gateway timeout")
+        mock_client.payment.fetch_multiple_refund.return_value = {"items": []}
+
+        event_dt = timezone.now() + datetime.timedelta(days=12)
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Full Refund Failover",
+            package_price=Decimal("25000.00"),
+            event_type="Gala",
+            event_date=event_dt,
+            event_day=event_dt.date(),
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        tb.participating_members.set([self.a_aarav, self.a_benny])
+        payment = Payment.objects.create(
+            team_booking=tb,
+            amount=Decimal("25000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("2000.00"),
+            artist_amount=Decimal("23000.00"),
+            razorpay_order_id="order_tb_fail",
+            transaction_id="pay_tb_fail",
+            status=Payment.Status.SUCCESS,
+        )
+        allocate_team_booking_payouts(tb, payment)
+
+        # Owner cancels directly -> 100% refund, but gateway fails
+        self.client.force_login(self.u_aarav)
+        res = self.client.post(
+            f"/api/artist/teams/{self.team.id}/bookings/{tb.id}/cancel/",
+            data=json.dumps({"reason": "Emergency"}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()["refund_success"])
+
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.SUCCESS)  # Not marked refunded yet!
+        refund_obj = Refund.objects.get(team_booking=tb)
+        self.assertEqual(refund_obj.status, Refund.Status.FAILED)
+        # Payouts must NOT be cancelled until gateway verifies refund
+        for p in TeamBookingArtistPayout.objects.filter(team_booking=tb):
+            self.assertEqual(p.payout_status, TeamBookingArtistPayout.Status.PENDING)
+
+        # Retry succeeds with pending status from gateway, then webhook confirms processed
+        mock_client.payment.refund.side_effect = None
+        mock_client.payment.refund.return_value = {
+            "id": "rfnd_retry_pending",
+            "status": "pending",
+            "amount": 2500000,
+        }
+        retry_res = self.client.post(f"/api/team-bookings/{tb.id}/refund/retry/")
+        self.assertEqual(retry_res.status_code, 200)
+
+        refund_obj.refresh_from_db()
+        self.assertEqual(refund_obj.status, Refund.Status.PENDING)
+        self.assertEqual(refund_obj.razorpay_refund_id, "rfnd_retry_pending")
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.SUCCESS)  # Still not refunded until webhook processed
+
+        # Razorpay webhook delivers refund.processed
+        webhook_payload = {
+            "event": "refund.processed",
+            "payload": {
+                "refund": {"entity": {"id": "rfnd_retry_pending", "payment_id": "pay_tb_fail", "amount": 2500000}},
+                "payment": {"entity": {"id": "pay_tb_fail", "order_id": "order_tb_fail"}},
+            },
+        }
+        raw_body = json.dumps(webhook_payload).encode("utf-8")
+        secret = getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "test_webhook_secret") or "test_webhook_secret"
+        sig = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+
+        mock_client.utility.verify_webhook_signature.return_value = None
+        with self.settings(RAZORPAY_WEBHOOK_SECRET=secret):
+            wh_res = self.client.post(
+                "/api/payments/webhook/",
+                data=raw_body,
+                content_type="application/json",
+                HTTP_X_RAZORPAY_SIGNATURE=sig,
+                HTTP_X_RAZORPAY_EVENT_ID="evt_tb_rfnd_1",
+            )
+        self.assertEqual(wh_res.status_code, 200)
+
+        refund_obj.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(refund_obj.status, Refund.Status.PROCESSED)
+        self.assertEqual(payment.status, Payment.Status.REFUNDED)
+        self.assertEqual(payment.commission_amount, Decimal("0.00"))
+        self.assertEqual(payment.artist_amount, Decimal("0.00"))
+
+        for p in TeamBookingArtistPayout.objects.filter(team_booking=tb):
+            self.assertEqual(p.allocated_amount, Decimal("0.00"))
+            self.assertEqual(p.payout_status, TeamBookingArtistPayout.Status.CANCELLED)
+
+        self.assertTrue(ProcessedWebhookEvent.objects.filter(event_id="evt_tb_rfnd_1").exists())
+
+    def test_admin_team_cancellation_approval_and_rejection(self):
+        """
+        Verify admin can list team cancellations and reject or approve a pending request.
+        """
+        from app.models import TeamBookingCancellation
+
+        admin_user = User.objects.create_user(
+            username="admin_tester", email="admin@example.com", password="password123", is_staff=True
+        )
+        event_dt = timezone.now() + datetime.timedelta(days=2)  # < 3 days => 0% refund
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Zero Refund Pack",
+            package_price=Decimal("10000.00"),
+            event_type="Show",
+            event_date=event_dt,
+            event_day=event_dt.date(),
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        payment = Payment.objects.create(
+            team_booking=tb,
+            amount=Decimal("10000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("800.00"),
+            artist_amount=Decimal("9200.00"),
+            razorpay_order_id="order_tb_adm",
+            transaction_id="pay_tb_adm",
+            status=Payment.Status.SUCCESS,
+        )
+        allocate_team_booking_payouts(tb, payment)
+
+        # Customer requests cancellation
+        self.client.force_login(self.u_customer)
+        self.client.post(
+            f"/api/customer/team-bookings/{tb.id}/cancel/",
+            data=json.dumps({"reason": "Cannot attend"}),
+            content_type="application/json",
+        )
+
+        # Admin lists cancellations
+        self.client.force_login(admin_user)
+        list_res = self.client.get("/api/admin/finance/team-cancellations/")
+        self.assertEqual(list_res.status_code, 200)
+        self.assertTrue(any(c["team_booking_id"] == tb.id for c in list_res.json()["cancellations"]))
+
+        # Admin approves 0% refund cancellation -> booking cancelled, no gateway refund, payouts retained
+        app_res = self.client.post(
+            f"/api/admin/team-bookings/{tb.id}/cancellation/respond/",
+            data=json.dumps({"action": "approve", "decision_note": "Approved (< 3 days, 0% refund)"}),
+            content_type="application/json",
+        )
+        self.assertEqual(app_res.status_code, 200)
+        tb.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(tb.status, TeamBooking.Status.CANCELLED)
+        self.assertEqual(payment.status, Payment.Status.SUCCESS)
+        self.assertEqual(payment.commission_amount, Decimal("800.00"))
+        self.assertEqual(payment.artist_amount, Decimal("9200.00"))
+        cancel_rec = TeamBookingCancellation.objects.get(team_booking=tb)
+        self.assertEqual(cancel_rec.status, TeamBookingCancellation.RequestStatus.APPROVED)
+        self.assertEqual(cancel_rec.refund_amount, Decimal("0.00"))
+        self.assertIsNone(cancel_rec.refund)
+
+
+
+
+
 

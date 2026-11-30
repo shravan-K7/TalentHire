@@ -814,7 +814,10 @@ def admin_transactions_list_view(request):
     search = request.GET.get("search", "").strip()
     status_filter = request.GET.get("status", "all").strip().lower()
 
-    qs = Payment.objects.select_related("booking__customer", "booking__artist").order_by("-created_at")
+    qs = Payment.objects.select_related(
+        "booking__customer", "booking__artist",
+        "team_booking__customer", "team_booking__team"
+    ).order_by("-created_at")
 
     if search:
         qs = qs.filter(
@@ -822,6 +825,8 @@ def admin_transactions_list_view(request):
             | Q(transaction_id__icontains=search)
             | Q(booking__customer__username__icontains=search)
             | Q(booking__artist__stage_name__icontains=search)
+            | Q(team_booking__customer__username__icontains=search)
+            | Q(team_booking__team__name__icontains=search)
         )
 
     if status_filter != "all" and status_filter in dict(Payment.Status.choices):
@@ -836,12 +841,30 @@ def admin_transactions_list_view(request):
 
     payments = []
     for p in qs[:100]:
+        if p.team_booking_id:
+            tb = p.team_booking
+            booking_ref = f"#TB-{tb.id:04d}"
+            raw_bid = tb.id
+            cust_name = tb.customer.get_full_name() or tb.customer.username
+            art_name = f"{tb.team.name} (Team)"
+        elif p.booking_id:
+            booking_ref = f"#BK-{p.booking_id:04d}"
+            raw_bid = p.booking_id
+            cust_name = p.booking.customer.get_full_name() or p.booking.customer.username
+            art_name = p.booking.artist.stage_name
+        else:
+            booking_ref = f"#PAY-{p.id}"
+            raw_bid = p.id
+            cust_name = "Unknown"
+            art_name = "Unknown"
+
         payments.append({
             "id": p.id,
-            "booking_id": f"#BK-{p.booking_id:04d}",
-            "raw_booking_id": p.booking_id,
-            "customer": p.booking.customer.get_full_name() or p.booking.customer.username,
-            "artist": p.booking.artist.stage_name,
+            "booking_id": booking_ref,
+            "raw_booking_id": raw_bid,
+            "is_team_booking": bool(p.team_booking_id),
+            "customer": cust_name,
+            "artist": art_name,
             "total_amount": float(p.amount),
             "commission_amount": float(p.commission_amount),
             "artist_amount": float(p.artist_amount),
@@ -868,16 +891,35 @@ def admin_transactions_list_view(request):
 @admin_required
 def admin_refunds_list_view(request):
     """
-    List refund records, amounts, statuses, and Razorpay refund IDs.
+    List refund records (individual & team bookings), amounts, statuses, and Razorpay refund IDs.
     """
-    refunds = Refund.objects.select_related("booking__customer", "booking__artist").order_by("-created_at")[:100]
+    refunds = Refund.objects.select_related(
+        "booking__customer", "booking__artist",
+        "team_booking__customer", "team_booking__team"
+    ).order_by("-created_at")[:100]
     results = []
     for r in refunds:
+        if r.team_booking_id:
+            tb = r.team_booking
+            booking_ref = f"#TB-{tb.id:04d}"
+            cust_name = tb.customer.get_full_name() or tb.customer.username
+            art_name = f"{tb.team.name} (Team)"
+        elif r.booking_id:
+            booking_ref = f"#BK-{r.booking_id:04d}"
+            cust_name = r.booking.customer.get_full_name() or r.booking.customer.username
+            art_name = r.booking.artist.stage_name
+        else:
+            booking_ref = f"#RF-{r.id}"
+            cust_name = "Unknown"
+            art_name = "Unknown"
+
         results.append({
             "id": r.id,
-            "booking_id": f"#BK-{r.booking_id:04d}",
-            "customer": r.booking.customer.get_full_name() or r.booking.customer.username,
-            "artist": r.booking.artist.stage_name,
+            "booking_id": booking_ref,
+            "raw_team_booking_id": r.team_booking_id,
+            "is_team_booking": bool(r.team_booking_id),
+            "customer": cust_name,
+            "artist": art_name,
             "amount": float(r.amount),
             "status": r.status,
             "razorpay_refund_id": r.razorpay_refund_id or "N/A",
@@ -890,6 +932,166 @@ def admin_refunds_list_view(request):
         "success": True,
         "refunds": results,
         "total_count": len(results),
+    })
+
+
+@require_GET
+@admin_required
+def admin_team_cancellations_list_view(request):
+    """
+    List TeamBookingCancellation audit & approval records for admin review.
+    """
+    from app.models import TeamBookingCancellation
+    qs = TeamBookingCancellation.objects.select_related(
+        "team_booking__team",
+        "team_booking__customer",
+        "requested_by_user",
+        "reviewed_by_user",
+        "refund",
+    ).order_by("-created_at")[:100]
+
+    results = []
+    for c in qs:
+        tb = c.team_booking
+        results.append({
+            "id": c.id,
+            "team_booking_id": tb.id,
+            "booking_ref": f"#TB-{tb.id:04d}",
+            "team_name": tb.team.name if tb.team else "",
+            "package_name": tb.package_name,
+            "booking_status": tb.status,
+            "customer": tb.customer.get_full_name() or tb.customer.username,
+            "cancelled_by": c.cancelled_by,
+            "status": c.status,
+            "reason": c.reason,
+            "decision_note": c.decision_note,
+            "policy_applied": c.policy_applied,
+            "refund_percentage": str(c.refund_percentage),
+            "paid_amount": str(c.paid_amount),
+            "refund_amount": str(c.refund_amount),
+            "retained_amount": str(c.retained_amount),
+            "platform_fee": str(c.platform_fee),
+            "artist_payout": str(c.artist_payout),
+            "refund_status": c.refund.status if c.refund else None,
+            "razorpay_refund_id": c.refund.razorpay_refund_id if c.refund else None,
+            "reviewed_by": (c.reviewed_by_user.get_full_name() or c.reviewed_by_user.username) if c.reviewed_by_user else None,
+            "created_at": c.created_at.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M %p"),
+        })
+
+    return JsonResponse({
+        "success": True,
+        "cancellations": results,
+        "total_count": len(results),
+    })
+
+
+@csrf_protect
+@require_POST
+@admin_required
+def admin_team_cancellation_respond_view(request, booking_id):
+    """
+    Admin approves or rejects a pending TeamBooking cancellation request, or
+    executes an admin-initiated cancellation (100% refund).
+    """
+    from app.models import TeamBooking, TeamBookingCancellation
+    from app.views import _execute_approved_team_cancellation, send_notification_once
+    from app.cancellation_policy import calculate_cancellation_refund
+    from app.collaboration_service import serialize_team_booking
+
+    tb = TeamBooking.objects.filter(id=booking_id).select_related("team", "team__owner", "customer").first()
+    if not tb:
+        return JsonResponse({"error": "Team booking not found."}, status=404)
+
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        body = {}
+
+    action = str(body.get("action") or "approve").strip().lower()
+    decision_note = str(body.get("decision_note") or body.get("reason") or "").strip()
+
+    if action not in ("approve", "reject", "cancel"):
+        return JsonResponse({"error": "Action must be 'approve', 'reject', or 'cancel'."}, status=400)
+
+    pending_cancel = TeamBookingCancellation.objects.filter(
+        team_booking=tb,
+        status=TeamBookingCancellation.RequestStatus.PENDING,
+    ).first()
+
+    if action == "reject":
+        if not pending_cancel:
+            return JsonResponse({"error": "No pending cancellation request found."}, status=404)
+        with transaction.atomic():
+            c_locked = TeamBookingCancellation.objects.select_for_update().get(id=pending_cancel.id)
+            c_locked.status = TeamBookingCancellation.RequestStatus.REJECTED
+            c_locked.reviewed_by_user = request.user
+            c_locked.reviewed_at = timezone.now()
+            c_locked.decision_note = decision_note[:500]
+            c_locked.save(update_fields=["status", "reviewed_by_user", "reviewed_at", "decision_note", "updated_at"])
+
+        send_notification_once(
+            user=tb.customer,
+            title="Cancellation Request Declined by Admin",
+            message=f"Your cancellation request for Team Booking #TB-{tb.id} was declined by platform administration.",
+            notification_type=Notification.NotificationType.BOOKING_UPDATE,
+        )
+        tb.refresh_from_db()
+        return JsonResponse({
+            "success": True,
+            "message": "Cancellation request rejected.",
+            "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+        })
+
+    if action == "approve" and pending_cancel:
+        refund_success, refund_obj, refund_err = _execute_approved_team_cancellation(
+            tb, pending_cancel, request.user, decision_note=decision_note or "Approved by Admin"
+        )
+        tb.refresh_from_db()
+        return JsonResponse({
+            "success": True,
+            "message": "Cancellation request approved by Admin.",
+            "refund_success": refund_success,
+            "refund_error": refund_err,
+            "booking": serialize_team_booking(tb, current_user=request.user, request=request),
+        })
+
+    # Admin-initiated cancellation (100% refund)
+    if tb.status in [TeamBooking.Status.COMPLETED, TeamBooking.Status.CANCELLED, TeamBooking.Status.REJECTED, TeamBooking.Status.EXPIRED]:
+        return JsonResponse({"error": f"Cannot cancel booking with status {tb.get_status_display()}."}, status=400)
+
+    calc = calculate_cancellation_refund(tb, cancelled_by="admin")
+    with transaction.atomic():
+        tb_locked = TeamBooking.objects.select_for_update().get(id=tb.id)
+        if TeamBookingCancellation.objects.filter(
+            team_booking=tb_locked,
+            status=TeamBookingCancellation.RequestStatus.APPROVED,
+        ).exists():
+            return JsonResponse({"error": "Booking already has an approved cancellation."}, status=400)
+        cancellation = TeamBookingCancellation.objects.create(
+            team_booking=tb_locked,
+            cancelled_by=TeamBookingCancellation.CancelledBy.ADMIN,
+            requested_by_user=request.user,
+            status=TeamBookingCancellation.RequestStatus.PENDING,
+            reason=(decision_note or "Cancelled by Admin")[:500],
+            policy_applied=calc["policy_applied"],
+            refund_percentage=calc["refund_percentage"],
+            paid_amount=calc["paid_amount"],
+            refund_amount=calc["refund_amount"],
+            retained_amount=Decimal("0.00"),
+            platform_fee=Decimal("0.00"),
+            artist_payout=Decimal("0.00"),
+        )
+
+    refund_success, refund_obj, refund_err = _execute_approved_team_cancellation(
+        tb, cancellation, request.user, decision_note=decision_note or "Cancelled by Admin"
+    )
+    tb.refresh_from_db()
+    return JsonResponse({
+        "success": True,
+        "message": "Team booking cancelled by Admin.",
+        "refund_success": refund_success,
+        "refund_error": refund_err,
+        "booking": serialize_team_booking(tb, current_user=request.user, request=request),
     })
 
 

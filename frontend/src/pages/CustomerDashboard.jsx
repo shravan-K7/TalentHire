@@ -3,23 +3,14 @@ import {
   MapPin,
   Loader2,
   Users,
-  Package,
-  Calendar,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  X,
-  ExternalLink,
-  CreditCard,
-  Ban,
 } from "lucide-react";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import BookingCalendarPicker from "../components/BookingCalendarPicker";
 import CustomerBookingsDashboard from "../components/booking/CustomerBookingsDashboard";
 import CustomerBookingDetail from "../components/booking/CustomerBookingDetail";
+import CustomerTeamBookingDetail from "../components/booking/CustomerTeamBookingDetail";
 import CustomerPaymentHistory from "../components/booking/CustomerPaymentHistory";
-import CustomerTeamBookingsDashboard from "../components/booking/CustomerTeamBookingsDashboard";
 import { autocompleteLocations } from "../services/locationService";
 import {
   fetchCustomerDashboard,
@@ -72,6 +63,7 @@ function CustomerDashboard({
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const tabFromUrl = params.get("tab");
+    if (tabFromUrl === "team-bookings") return "bookings";
     if (tabFromUrl) return tabFromUrl;
     const path = window.location.pathname.toLowerCase();
     if (path === "/my-bookings" || path === "/bookings") return "bookings";
@@ -395,6 +387,7 @@ function CustomerDashboard({
     function handlePop() {
       const params = new URLSearchParams(window.location.search);
       let tabFromUrl = params.get("tab");
+      if (tabFromUrl === "team-bookings") tabFromUrl = "bookings";
       if (!tabFromUrl) {
         const path = window.location.pathname.toLowerCase();
         if (path === "/my-bookings" || path === "/bookings") {
@@ -416,7 +409,8 @@ function CustomerDashboard({
   if (currentPath !== prevCurrentPath) {
     setPrevCurrentPath(currentPath);
     const params = new URLSearchParams(window.location.search);
-    const tabFromUrl = params.get("tab");
+    let tabFromUrl = params.get("tab");
+    if (tabFromUrl === "team-bookings") tabFromUrl = "bookings";
     if (tabFromUrl && tabFromUrl !== activeTab) {
       if (tabFromUrl === "bookings") {
         setSelectedBooking(null);
@@ -586,6 +580,7 @@ function CustomerDashboard({
 
   const refreshDashboard = useCallback(async () => {
     try {
+      loadCustomerTeamBookings();
       const res = await fetchCustomerDashboard();
       setData(res);
       if (res && res.bookings) {
@@ -625,7 +620,12 @@ function CustomerDashboard({
     const params = new URLSearchParams(window.location.search);
     const tabFromUrl = params.get("tab");
     const path = window.location.pathname.toLowerCase();
-    if (tabFromUrl === "bookings" || path === "/my-bookings" || path === "/bookings") {
+    if (
+      tabFromUrl === "bookings" ||
+      tabFromUrl === "team-bookings" ||
+      path === "/my-bookings" ||
+      path === "/bookings"
+    ) {
       setSelectedBooking((prev) => (prev !== null ? null : prev));
       if (typeof refreshDashboard === "function") {
         refreshDashboard();
@@ -1318,37 +1318,9 @@ function CustomerDashboard({
                 <path d="M9 16l2 2 4-4" />
               </svg>
               <span>My Bookings</span>
-              {bookings.length > 0 && (
-                <span className="cd-sidebar-badge">{bookings.length}</span>
-              )}
-            </button>
-
-            {/* 2b. Team Bookings (Phase 6) */}
-            <button
-              type="button"
-              className={`cd-sidebar-item ${activeTab === "team-bookings" ? "active" : ""}`}
-              onClick={() => {
-                setSelectedBooking(null);
-                switchTab("team-bookings");
-              }}
-            >
-              <Users className="cd-sidebar-icon" width="18" height="18" />
-              <span>Team Bookings</span>
-              {customerTeamBookings.filter(
-                (b) =>
-                  b.status === "awaiting_payment" ||
-                  b.status === "pending_owner_review" ||
-                  b.status === "pending_member_confirmations"
-              ).length > 0 && (
-                <span className="cd-sidebar-badge" style={{ background: "#FF5722" }}>
-                  {
-                    customerTeamBookings.filter(
-                      (b) =>
-                        b.status === "awaiting_payment" ||
-                        b.status === "pending_owner_review" ||
-                        b.status === "pending_member_confirmations"
-                    ).length
-                  }
+              {bookings.length + customerTeamBookings.length > 0 && (
+                <span className="cd-sidebar-badge">
+                  {bookings.length + customerTeamBookings.length}
                 </span>
               )}
             </button>
@@ -1974,22 +1946,31 @@ function CustomerDashboard({
           )}
 
           {/* =======================================================================
-              SCREEN 3: MY BOOKINGS PAGE (Exact layout from reference image)
+              SCREEN 3: MY BOOKINGS PAGE (Unified Individual & Team Bookings)
               ======================================================================= */}
-          {activeTab === "bookings" && (
+          {(activeTab === "bookings" || activeTab === "team-bookings") && (
             <CustomerBookingsDashboard
               bookings={bookings}
-              loading={loading}
-              error={error}
-              onRetry={refreshDashboard}
-              onRefresh={refreshDashboard}
+              teamBookings={customerTeamBookings}
+              loading={loading || teamBookingsLoading}
+              error={error || teamBookingsError}
+              onRetry={() => {
+                refreshDashboard();
+                loadCustomerTeamBookings();
+              }}
+              onRefresh={() => {
+                refreshDashboard();
+                loadCustomerTeamBookings();
+              }}
               onViewDetails={(b) => {
                 setSelectedBooking(b);
                 switchTab("booking-detail", b?.id);
               }}
               onPayNow={(b) => handlePayNow(b)}
+              onPayTeamBooking={(tb) => handlePayTeamBooking(tb)}
               onReschedule={(b) => openRescheduleModal(b)}
               onCancelBooking={(b) => openCancelModal(b)}
+              onCancelTeamBooking={(tb) => handleCancelTeamBooking(tb.id)}
               onHistory={(b) => openHistoryModal(b)}
               onOpenReceipt={(b) => handleOpenReceipt(b)}
               onContactSupport={() => switchTab("support")}
@@ -1999,34 +1980,55 @@ function CustomerDashboard({
           )}
 
           {/* =======================================================================
-              SCREEN 3B: COLLABORATION TEAM BOOKINGS (Phase 6)
-              ======================================================================= */}
-          {activeTab === "team-bookings" && (
-            <CustomerTeamBookingsDashboard
-              teamBookings={customerTeamBookings}
-              loading={teamBookingsLoading}
-              error={teamBookingsError}
-              onRefresh={loadCustomerTeamBookings}
-              onPayNow={(tb) => handlePayTeamBooking(tb)}
-              onCancelBooking={(id, reason) => handleCancelTeamBooking(id, reason)}
-              paymentLoadingId={paymentLoadingId}
-            />
-          )}
-
-          {/* =======================================================================
-              SCREEN 4: BOOKING DETAILS PAGE (Exact layout from reference PDF)
+              SCREEN 4: BOOKING DETAILS PAGE (Individual & Team Bookings)
               ======================================================================= */}
           {activeTab === "booking-detail" && (() => {
             const currentIdParam =
               new URLSearchParams(window.location.search).get("id") ||
               new URLSearchParams(window.location.search).get("booking_id") ||
               sessionStorage.getItem("th_customer_selected_booking_id");
-            const resolvedBooking =
-              selectedBooking ||
-              (currentIdParam && bookings.length > 0
-                ? bookings.find((b) => String(b.id) === String(currentIdParam))
-                : null) ||
-              bookings[0];
+            let resolvedBooking = selectedBooking;
+            if (!resolvedBooking && currentIdParam) {
+              const matchedTeam = customerTeamBookings.find(
+                (tb) => String(tb.id) === String(currentIdParam),
+              );
+              if (matchedTeam) {
+                resolvedBooking = { ...matchedTeam, is_team_booking: true };
+              } else {
+                resolvedBooking = bookings.find(
+                  (b) => String(b.id) === String(currentIdParam),
+                );
+              }
+            }
+            if (!resolvedBooking) {
+              resolvedBooking =
+                bookings[0] ||
+                (customerTeamBookings[0]
+                  ? { ...customerTeamBookings[0], is_team_booking: true }
+                  : null);
+            }
+
+            if (resolvedBooking?.is_team_booking) {
+              return (
+                <CustomerTeamBookingDetail
+                  booking={resolvedBooking}
+                  onBack={() => {
+                    setSelectedBooking(null);
+                    switchTab("bookings");
+                  }}
+                  onPayNow={(tb) => handlePayTeamBooking(tb)}
+                  onCancelBooking={(id, reason) =>
+                    handleCancelTeamBooking(id, reason)
+                  }
+                  navigate={navigate}
+                  paymentLoadingId={paymentLoadingId}
+                  onRefresh={() => {
+                    refreshDashboard();
+                    loadCustomerTeamBookings();
+                  }}
+                />
+              );
+            }
 
             return (
               <CustomerBookingDetail

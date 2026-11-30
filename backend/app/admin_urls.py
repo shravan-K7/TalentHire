@@ -27,6 +27,8 @@ urlpatterns = [
     # Financial Management
     path("finance/transactions/", admin_views.admin_transactions_list_view, name="admin_transactions_list"),
     path("finance/refunds/", admin_views.admin_refunds_list_view, name="admin_refunds_list"),
+    path("finance/team-cancellations/", admin_views.admin_team_cancellations_list_view, name="admin_team_cancellations_list"),
+    path("team-bookings/<int:booking_id>/cancellation/respond/", admin_views.admin_team_cancellation_respond_view, name="admin_team_cancellation_respond"),
 
     # Platform Categories
     path("categories/", admin_views.admin_categories_list_view, name="admin_categories_list"),

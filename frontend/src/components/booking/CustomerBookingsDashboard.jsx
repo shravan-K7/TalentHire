@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import gsap from "gsap";
+import { Users } from "lucide-react";
 import PaymentCountdown from "./PaymentCountdown";
 import EventCountdown from "./EventCountdown";
 import { checkBookingExpiry } from "../../js/auth";
@@ -476,15 +477,432 @@ function AwaitingPaymentAction({
   );
 }
 
+// Compute display states for Collaboration Team Bookings
+function computeTeamBookingState(b) {
+  const status = (b.status || "").toLowerCase();
+
+  if (["cancelled", "rejected", "expired"].includes(status)) {
+    let label = "Cancelled";
+    if (status === "rejected") label = "Team Declined";
+    else if (status === "expired") label = "Payment Expired";
+
+    return {
+      type: "cancelled",
+      badgeText:
+        status === "rejected"
+          ? "Rejected"
+          : status === "expired"
+            ? "Expired"
+            : "Cancelled",
+      badgeClass: status === "expired" ? "expired" : "cancelled",
+      progressPercent: 33.33,
+      steps: [
+        { label: "Request Sent", state: "completed" },
+        { label, state: "cancelled" },
+        { label: "Payment", state: "upcoming" },
+        { label: "Event & Complete", state: "upcoming" },
+      ],
+    };
+  }
+
+  if (status === "pending_owner_review") {
+    return {
+      type: "pending",
+      badgeText: "Pending Owner Review",
+      badgeClass: "pending",
+      progressPercent: 25,
+      steps: [
+        { label: "Request Sent", state: "completed" },
+        { label: "Owner Review", state: "current" },
+        { label: "Payment", state: "upcoming" },
+        { label: "Event & Complete", state: "upcoming" },
+      ],
+    };
+  }
+
+  if (status === "pending_member_confirmations") {
+    return {
+      type: "pending",
+      badgeText: "Member Confirmations",
+      badgeClass: "pending",
+      progressPercent: 50,
+      steps: [
+        { label: "Owner Approved", state: "completed" },
+        { label: "Member Confirmations", state: "current" },
+        { label: "Payment", state: "upcoming" },
+        { label: "Event & Complete", state: "upcoming" },
+      ],
+    };
+  }
+
+  if (status === "awaiting_payment") {
+    return {
+      type: "awaiting_payment",
+      badgeText: "Awaiting Payment",
+      badgeClass: "awaiting_payment",
+      progressPercent: 75,
+      steps: [
+        { label: "Team Approved", state: "completed" },
+        { label: "Members Confirmed", state: "completed" },
+        { label: "Payment", state: "current" },
+        { label: "Event & Complete", state: "upcoming" },
+      ],
+    };
+  }
+
+  if (status === "confirmed") {
+    return {
+      type: "confirmed",
+      badgeText: "Confirmed",
+      badgeClass: "confirmed",
+      progressPercent: 100,
+      steps: [
+        { label: "Team Approved", state: "completed" },
+        { label: "Members Confirmed", state: "completed" },
+        { label: "Payment Completed", state: "completed" },
+        { label: "Event & Complete", state: "current" },
+      ],
+    };
+  }
+
+  if (status === "completed") {
+    return {
+      type: "completed",
+      badgeText: "Completed",
+      badgeClass: "completed",
+      progressPercent: 100,
+      steps: [
+        { label: "Team Approved", state: "completed" },
+        { label: "Members Confirmed", state: "completed" },
+        { label: "Payment Completed", state: "completed" },
+        { label: "Completed", state: "completed" },
+      ],
+    };
+  }
+
+  return {
+    type: "pending",
+    badgeText: status
+      ? status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      : "Pending",
+    badgeClass: "pending",
+    progressPercent: 33.33,
+    steps: [
+      { label: "Request Sent", state: "completed" },
+      { label: "Team Review", state: "current" },
+      { label: "Payment", state: "upcoming" },
+      { label: "Event & Complete", state: "upcoming" },
+    ],
+  };
+}
+
+// Categorize any booking into the 4 unified filters: 'upcoming', 'completed', 'cancelled'
+function getBookingCategory(b) {
+  const status = (b.status || "").toLowerCase();
+  if (b.is_team_booking) {
+    if (status === "completed") return "completed";
+    if (["cancelled", "rejected", "expired"].includes(status)) return "cancelled";
+    return "upcoming";
+  }
+  if (status === "completed") return "completed";
+  if (["cancelled", "rejected", "expired", "unavailable"].includes(status)) return "cancelled";
+  return "upcoming";
+}
+
+// Dedicated Team Booking Card matching .th-booking-card design
+function TeamBookingCard({
+  booking,
+  onViewDetails,
+  onPayTeamBooking,
+  onCancelTeamBooking,
+  paymentLoadingId,
+  onRefresh,
+}) {
+  const state = computeTeamBookingState(booking);
+  const teamName = booking.team?.name || "Collaboration Team";
+  const initials = getArtistInitials(teamName);
+  const avatarBg = getAvatarBg(teamName, booking.team?.id || booking.id);
+  const formattedDate = formatEventDateTime(
+    booking.event?.date_display || booking.event?.date,
+    booking.event?.date,
+  );
+  const packageName = booking.package?.name || "Performance Package";
+  const artistCount =
+    booking.participating_members?.length ||
+    booking.member_confirmations?.length ||
+    0;
+  const venue = booking.event?.venue;
+  const address = booking.event?.address;
+  const locationStr = venue
+    ? `${venue}${address ? `, ${address}` : ""}`
+    : address || "Location not provided";
+
+  const totalAmount = booking.package?.price || booking.total_price || 0;
+  const paymentStatus = (booking.payment?.status || "").toLowerCase();
+  const isPaid =
+    paymentStatus === "success" ||
+    paymentStatus === "paid" ||
+    paymentStatus === "completed";
+
+  const isAwaitingPayment =
+    (booking.status || "").toUpperCase() === "AWAITING_PAYMENT";
+  const isPending =
+    booking.status === "PENDING_OWNER_REVIEW" ||
+    booking.status === "PENDING_MEMBER_CONFIRMATIONS";
+  const isConfirmed = booking.status === "CONFIRMED";
+
+  return (
+    <div className="th-booking-card">
+      {/* LEFT SECTION – Team and Package Details */}
+      <div className="th-card-left">
+        <div
+          className="th-artist-avatar-box"
+          style={{ backgroundColor: avatarBg }}
+        >
+          {booking.team?.logo || booking.team?.banner_image ? (
+            <img
+              src={booking.team.logo || booking.team.banner_image}
+              alt={teamName}
+              className="th-artist-avatar-img"
+            />
+          ) : (
+            <span className="th-artist-avatar-initials">{initials}</span>
+          )}
+        </div>
+
+        <div className="th-artist-info">
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
+              marginBottom: "2px",
+            }}
+          >
+            <span className="th-booking-code">Booking #TB-{booking.id}</span>
+            <span className="th-team-booking-pill">
+              <Users size={11} /> Team Booking
+            </span>
+          </div>
+
+          <div className="th-artist-name-row">
+            <span className="th-artist-name">{teamName}</span>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+              flexWrap: "wrap",
+              margin: "3px 0 5px",
+            }}
+          >
+            <span className="th-team-package-tag">
+              Package: <strong>{packageName}</strong>
+            </span>
+            <span className="th-team-artists-count">
+              <Users size={12} /> {artistCount} {artistCount === 1 ? "Artist" : "Artists"}
+            </span>
+          </div>
+
+          <span className="th-event-datetime">{formattedDate.full}</span>
+          <span className="th-event-location">{locationStr}</span>
+        </div>
+      </div>
+
+      {/* MIDDLE SECTION – Booking Progress Tracker */}
+      <div className="th-card-middle">
+        <div className="th-tracker-container">
+          <div className="th-tracker-track-wrap">
+            <div className="th-tracker-line-container">
+              <div className="th-tracker-bg-line" />
+              <div
+                className="th-tracker-fill-line"
+                data-percent={state.progressPercent}
+                style={{ width: `${state.progressPercent}%` }}
+              />
+            </div>
+
+            <div className="th-tracker-nodes-row">
+              {state.steps.map((step, idx) => (
+                <div key={idx} className="th-tracker-node-box">
+                  <div
+                    className={`th-tracker-circle ${step.state}`}
+                    title={`${step.label} (${step.state})`}
+                  >
+                    {step.state === "current" && (
+                      <div className="th-tracker-circle-inner-dot" />
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="th-tracker-labels-row">
+            {state.steps.map((step, idx) => (
+              <span
+                key={idx}
+                className={`th-tracker-label ${
+                  step.state === "current"
+                    ? "active"
+                    : step.state === "completed"
+                      ? "done"
+                      : ""
+                }`}
+              >
+                {step.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* RIGHT SECTION – Status, Amount, and Actions */}
+      <div className="th-card-right">
+        <div className="th-status-badge-wrap">
+          <span className={`th-status-badge ${state.badgeClass}`}>
+            {state.badgeText}
+          </span>
+        </div>
+
+        <div className="th-card-amount-large">
+          ₹{Number(totalAmount).toLocaleString("en-IN")}
+        </div>
+
+        <div
+          className="th-card-meta-text"
+          style={{
+            fontSize: "0.82rem",
+            fontWeight: 600,
+            color: isPaid ? "#00E676" : isAwaitingPayment ? "#FF9800" : "#8E8E93",
+          }}
+        >
+          {isPaid
+            ? "● Paid in Full"
+            : isAwaitingPayment
+              ? "● Payment Due"
+              : "● Payment Pending"}
+        </div>
+
+        <div className="th-actions-stack">
+          {/* Awaiting Payment actions */}
+          {isAwaitingPayment && (
+            <>
+              {booking.payment_deadline && (
+                <PaymentCountdown
+                  deadlineIso={booking.payment_deadline}
+                  variant="compact"
+                  onExpire={() => onRefresh && onRefresh()}
+                />
+              )}
+              <button
+                type="button"
+                className="th-btn-act primary"
+                onClick={() => onPayTeamBooking && onPayTeamBooking(booking)}
+                disabled={paymentLoadingId === `tb-${booking.id}`}
+              >
+                {paymentLoadingId === `tb-${booking.id}`
+                  ? "Processing..."
+                  : "Pay Now"}
+              </button>
+              <button
+                type="button"
+                className="th-btn-act secondary"
+                onClick={() => onViewDetails && onViewDetails(booking)}
+              >
+                View Details
+              </button>
+              <button
+                type="button"
+                className="th-btn-act danger"
+                onClick={() =>
+                  onCancelTeamBooking && onCancelTeamBooking(booking)
+                }
+              >
+                Cancel Booking
+              </button>
+            </>
+          )}
+
+          {/* Pending Review actions */}
+          {isPending && (
+            <>
+              <button
+                type="button"
+                className="th-btn-act secondary"
+                onClick={() => onViewDetails && onViewDetails(booking)}
+              >
+                View Details
+              </button>
+              <button
+                type="button"
+                className="th-btn-act danger"
+                onClick={() =>
+                  onCancelTeamBooking && onCancelTeamBooking(booking)
+                }
+              >
+                Cancel Request
+              </button>
+            </>
+          )}
+
+          {/* Confirmed actions */}
+          {isConfirmed && (
+            <>
+              <EventCountdown
+                eventDate={booking.event?.date || booking.event_date}
+                variant="pill"
+              />
+              <button
+                type="button"
+                className="th-btn-act secondary"
+                onClick={() => onViewDetails && onViewDetails(booking)}
+              >
+                View Details
+              </button>
+              <button
+                type="button"
+                className="th-btn-act danger"
+                onClick={() =>
+                  onCancelTeamBooking && onCancelTeamBooking(booking)
+                }
+              >
+                Cancel Booking
+              </button>
+            </>
+          )}
+
+          {/* Completed, Cancelled, Rejected actions */}
+          {!isAwaitingPayment && !isPending && !isConfirmed && (
+            <button
+              type="button"
+              className="th-btn-act secondary"
+              onClick={() => onViewDetails && onViewDetails(booking)}
+            >
+              View Details
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function CustomerBookingsDashboard({
   bookings = [],
+  teamBookings = [],
   loading = false,
   error = "",
   onRetry,
   onViewDetails,
   onPayNow,
+  onPayTeamBooking,
   onReschedule,
   onCancelBooking,
+  onCancelTeamBooking,
   _onHistory,
   _onOpenReceipt,
   onContactSupport,
@@ -493,7 +911,7 @@ export default function CustomerBookingsDashboard({
   onRefresh,
 }) {
   const [activeFilter, setActiveFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("latest");
+  const [sortBy, setSortBy] = useState("date_upcoming");
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
@@ -502,38 +920,47 @@ export default function CustomerBookingsDashboard({
   const cardsListRef = useRef(null);
   const prevStatsRef = useRef(null);
 
+  // Combine individual bookings and team bookings into unified array
+  const unifiedBookings = useMemo(() => {
+    const indivList = (bookings || []).map((b) => ({
+      ...b,
+      unified_id: `indiv-${b.id}`,
+      unified_date: b.event_date_iso || b.event_date,
+      is_team_booking: false,
+    }));
+    const teamList = (teamBookings || []).map((tb) => ({
+      ...tb,
+      unified_id: `team-${tb.id}`,
+      unified_date: tb.event?.date || tb.event_date_iso || tb.event_date,
+      is_team_booking: true,
+    }));
+    return [...indivList, ...teamList];
+  }, [bookings, teamBookings]);
+
   // Dynamic statistics calculated purely from real backend records
   const calculatedStats = useMemo(() => {
-    let pendingCount = 0;
-    let confirmedCount = 0;
-    let inProgressCount = 0;
+    let upcomingCount = 0;
     let completedCount = 0;
     let cancelledCount = 0;
 
-    bookings.forEach((b) => {
-      const state = computeBookingState(b);
-      if (state.type === "pending") {
-        pendingCount++;
-      } else if (state.type === "awaiting_payment" || state.type === "confirmed") {
-        confirmedCount++;
-      } else if (state.type === "in_progress") {
-        inProgressCount++;
-      } else if (state.type === "completed") {
+    unifiedBookings.forEach((b) => {
+      const cat = getBookingCategory(b);
+      if (cat === "upcoming") {
+        upcomingCount++;
+      } else if (cat === "completed") {
         completedCount++;
-      } else if (state.type === "cancelled") {
+      } else if (cat === "cancelled") {
         cancelledCount++;
       }
     });
 
     return {
-      total: bookings.length,
-      pending: pendingCount,
-      confirmed: confirmedCount,
-      inProgress: inProgressCount,
+      total: unifiedBookings.length,
+      upcoming: upcomingCount,
       completed: completedCount,
       cancelled: cancelledCount,
     };
-  }, [bookings]);
+  }, [unifiedBookings]);
 
   // Animate statistics numbers with GSAP count-up strictly when values change
   useEffect(() => {
@@ -548,9 +975,7 @@ export default function CustomerBookingsDashboard({
     const hasChanged =
       !prev ||
       prev.total !== currentStats.total ||
-      prev.pending !== currentStats.pending ||
-      prev.confirmed !== currentStats.confirmed ||
-      prev.inProgress !== currentStats.inProgress ||
+      prev.upcoming !== currentStats.upcoming ||
       prev.completed !== currentStats.completed ||
       prev.cancelled !== currentStats.cancelled;
 
@@ -562,9 +987,7 @@ export default function CustomerBookingsDashboard({
       const statElements = statsRef.current.querySelectorAll(".th-stat-num");
       const statValues = [
         currentStats.total,
-        currentStats.pending,
-        currentStats.confirmed,
-        currentStats.inProgress,
+        currentStats.upcoming,
         currentStats.completed,
         currentStats.cancelled,
       ];
@@ -589,39 +1012,39 @@ export default function CustomerBookingsDashboard({
 
   // Filter actual bookings
   const filteredBookings = useMemo(() => {
-    return bookings.filter((b) => {
+    return unifiedBookings.filter((b) => {
       if (activeFilter === "all") return true;
-      const state = computeBookingState(b);
-      if (activeFilter === "pending") return state.type === "pending";
-      if (activeFilter === "confirmed") {
-        return state.type === "confirmed" || state.type === "awaiting_payment";
-      }
-      if (activeFilter === "in_progress") return state.type === "in_progress";
-      if (activeFilter === "completed") return state.type === "completed";
-      if (activeFilter === "cancelled") return state.type === "cancelled";
-      return true;
+      return getBookingCategory(b) === activeFilter;
     });
-  }, [bookings, activeFilter]);
+  }, [unifiedBookings, activeFilter]);
 
-  // Sort actual bookings
+  // Sort actual bookings (default: Event Date Upcoming First)
   const sortedBookings = useMemo(() => {
     const list = [...filteredBookings];
+    const now = Date.now();
+
     list.sort((a, b) => {
-      const dateA = new Date(a.event_date_iso || a.event_date || 0).getTime();
-      const dateB = new Date(b.event_date_iso || b.event_date || 0).getTime();
+      const dateA = new Date(a.unified_date || 0).getTime();
+      const dateB = new Date(b.unified_date || 0).getTime();
       const idA = Number(a.id || 0);
       const idB = Number(b.id || 0);
 
       switch (sortBy) {
         case "oldest":
           return idA - idB;
-        case "date_upcoming":
-          return dateA - dateB;
+        case "latest":
+          return idB - idA;
         case "date_latest":
           return dateB - dateA;
-        case "latest":
-        default:
-          return idB - idA;
+        case "date_upcoming":
+        default: {
+          const aUpcoming = dateA >= now;
+          const bUpcoming = dateB >= now;
+          if (aUpcoming && !bUpcoming) return -1;
+          if (!aUpcoming && bUpcoming) return 1;
+          if (aUpcoming && bUpcoming) return dateA - dateB;
+          return dateB - dateA;
+        }
       }
     });
     return list;
@@ -708,21 +1131,38 @@ export default function CustomerBookingsDashboard({
         <div className="th-header-left">
           <h1 className="th-header-title">My Bookings</h1>
           <p className="th-header-subtitle">
-            Track and manage all your artist bookings in one place.
+            Track and manage all your individual artist and collaboration team bookings in one place.
           </p>
         </div>
 
-        <button
-          type="button"
-          className="th-btn-find-artists"
-          onClick={handleFindArtists}
-        >
-          <span>Find Artists</span>
-        </button>
+        <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="th-btn-find-artists"
+            onClick={handleFindArtists}
+          >
+            <span>Find Artists</span>
+          </button>
+          <button
+            type="button"
+            className="th-btn-find-artists"
+            style={{
+              background: "rgba(255, 87, 34, 0.12)",
+              color: "#FF5722",
+              border: "1px solid rgba(255, 87, 34, 0.35)",
+            }}
+            onClick={() => {
+              if (navigate) navigate("/teams");
+              else window.location.href = "/teams";
+            }}
+          >
+            <span>Explore Teams</span>
+          </button>
+        </div>
       </div>
 
       {/* =========================================================================
-          2. HORIZONTAL STATISTICS CARDS (6 CARDS IN A ROW)
+          2. HORIZONTAL STATISTICS CARDS (4 CARDS: Total, Upcoming, Completed, Cancelled)
           ========================================================================= */}
       <div className="th-stats-row" ref={statsRef}>
         <div
@@ -737,40 +1177,14 @@ export default function CustomerBookingsDashboard({
         </div>
 
         <div
-          className={`th-stat-card pending ${activeFilter === "pending" ? "active-stat" : ""}`}
-          onClick={() => handleFilterClick("pending")}
+          className={`th-stat-card upcoming ${activeFilter === "upcoming" ? "active-stat" : ""}`}
+          onClick={() => handleFilterClick("upcoming")}
           role="button"
           tabIndex={0}
-          title="Filter: Pending Requests"
+          title="Filter: Upcoming Events"
         >
-          <div className="th-stat-num pending">{calculatedStats.pending}</div>
-          <div className="th-stat-label">Pending Requests</div>
-        </div>
-
-        <div
-          className={`th-stat-card confirmed ${activeFilter === "confirmed" ? "active-stat" : ""}`}
-          onClick={() => handleFilterClick("confirmed")}
-          role="button"
-          tabIndex={0}
-          title="Filter: Confirmed Bookings"
-        >
-          <div className="th-stat-num confirmed">
-            {calculatedStats.confirmed}
-          </div>
-          <div className="th-stat-label">Confirmed</div>
-        </div>
-
-        <div
-          className={`th-stat-card in_progress ${activeFilter === "in_progress" ? "active-stat" : ""}`}
-          onClick={() => handleFilterClick("in_progress")}
-          role="button"
-          tabIndex={0}
-          title="Filter: In Progress Bookings"
-        >
-          <div className="th-stat-num in_progress">
-            {calculatedStats.inProgress}
-          </div>
-          <div className="th-stat-label">In Progress</div>
+          <div className="th-stat-num upcoming">{calculatedStats.upcoming}</div>
+          <div className="th-stat-label">Upcoming</div>
         </div>
 
         <div
@@ -814,24 +1228,10 @@ export default function CustomerBookingsDashboard({
           </button>
           <button
             type="button"
-            className={`th-filter-tab ${activeFilter === "pending" ? "active" : ""}`}
-            onClick={() => handleFilterClick("pending")}
+            className={`th-filter-tab ${activeFilter === "upcoming" ? "active" : ""}`}
+            onClick={() => handleFilterClick("upcoming")}
           >
-            Pending ({calculatedStats.pending})
-          </button>
-          <button
-            type="button"
-            className={`th-filter-tab ${activeFilter === "confirmed" ? "active" : ""}`}
-            onClick={() => handleFilterClick("confirmed")}
-          >
-            Confirmed ({calculatedStats.confirmed})
-          </button>
-          <button
-            type="button"
-            className={`th-filter-tab ${activeFilter === "in_progress" ? "active" : ""}`}
-            onClick={() => handleFilterClick("in_progress")}
-          >
-            In Progress ({calculatedStats.inProgress})
+            Upcoming ({calculatedStats.upcoming})
           </button>
           <button
             type="button"
@@ -856,10 +1256,10 @@ export default function CustomerBookingsDashboard({
             onChange={handleSortChange}
             aria-label="Sort Bookings"
           >
-            <option value="latest">Sort: Latest</option>
-            <option value="oldest">Sort: Oldest</option>
             <option value="date_upcoming">Event Date (Upcoming First)</option>
             <option value="date_latest">Event Date (Latest First)</option>
+            <option value="latest">Sort: Latest</option>
+            <option value="oldest">Sort: Oldest</option>
           </select>
         </div>
       </div>
@@ -916,7 +1316,7 @@ export default function CustomerBookingsDashboard({
             </h3>
             <p className="th-empty-desc">
               {activeFilter === "all"
-                ? "You haven't requested any artist bookings yet. Discover top-rated artists and book your next live event performance."
+                ? "You haven't requested any artist or team bookings yet. Discover top-rated artists and collaboration teams to book your next live event."
                 : `You don't have any ${activeFilter.replace("_", " ")} bookings at the moment.`}
             </p>
             {activeFilter !== "all" ? (
@@ -928,18 +1328,49 @@ export default function CustomerBookingsDashboard({
                 View All Bookings
               </button>
             ) : (
-              <button
-                type="button"
-                className="th-btn-find-artists"
-                onClick={handleFindArtists}
-              >
-                Find Artists
-              </button>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center" }}>
+                <button
+                  type="button"
+                  className="th-btn-find-artists"
+                  onClick={handleFindArtists}
+                >
+                  Find Artists
+                </button>
+                <button
+                  type="button"
+                  className="th-btn-find-artists"
+                  style={{
+                    background: "rgba(255, 87, 34, 0.12)",
+                    color: "#FF5722",
+                    border: "1px solid rgba(255, 87, 34, 0.35)",
+                  }}
+                  onClick={() => {
+                    if (navigate) navigate("/teams");
+                    else window.location.href = "/teams";
+                  }}
+                >
+                  Explore Teams
+                </button>
+              </div>
             )}
           </div>
         ) : (
           /* State D: Dynamic Booking Cards */
           paginatedBookings.map((b) => {
+            if (b.is_team_booking) {
+              return (
+                <TeamBookingCard
+                  key={b.unified_id}
+                  booking={b}
+                  onViewDetails={onViewDetails}
+                  onPayTeamBooking={onPayTeamBooking}
+                  onCancelTeamBooking={onCancelTeamBooking}
+                  paymentLoadingId={paymentLoadingId}
+                  onRefresh={onRefresh || onRetry}
+                />
+              );
+            }
+
             const state = computeBookingState(b);
             const artistName = b.artist_name || "Artist";
             const initials = getArtistInitials(artistName);
@@ -954,7 +1385,7 @@ export default function CustomerBookingsDashboard({
               b.event_location || b.event_area || "Location not provided";
 
             return (
-              <div key={b.id} className="th-booking-card">
+              <div key={b.unified_id} className="th-booking-card">
                 {/* -----------------------------------------------------------
                     LEFT SECTION – Artist and Event Information
                     ----------------------------------------------------------- */}

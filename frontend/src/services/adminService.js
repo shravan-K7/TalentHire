@@ -128,6 +128,27 @@ export async function fetchAdminRefunds() {
   return handleResponse(response);
 }
 
+export async function fetchAdminTeamCancellations() {
+  const response = await fetch(`${BASE_URL}/finance/team-cancellations/`, {
+    credentials: 'include',
+  });
+  return handleResponse(response);
+}
+
+export async function respondAdminTeamCancellation(bookingId, action, decisionNote = '') {
+  const csrfToken = await getCsrfToken();
+  const response = await fetch(`${BASE_URL}/team-bookings/${bookingId}/cancellation/respond/`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': csrfToken,
+    },
+    body: JSON.stringify({ action, decision_note: decisionNote }),
+  });
+  return handleResponse(response);
+}
+
 // 6. Categories
 export async function fetchAdminCategories() {
   const response = await fetch(`${BASE_URL}/categories/`, {

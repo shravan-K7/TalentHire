@@ -78,10 +78,14 @@ urlpatterns = [
 
     path("api/customer/team-bookings/", views.customer_team_bookings_list_view, name="api_customer_team_bookings_list"),
     path("api/customer/team-bookings/<int:booking_id>/", views.customer_team_booking_detail_view, name="api_customer_team_booking_detail"),
+    path("api/customer/team-bookings/<int:booking_id>/cancel/preview/", views.customer_team_booking_cancel_preview_view, name="api_customer_team_booking_cancel_preview"),
     path("api/customer/team-bookings/<int:booking_id>/cancel/", views.customer_team_booking_cancel_view, name="api_customer_team_booking_cancel"),
 
     path("api/artist/teams/<int:team_id>/bookings/", views.artist_team_bookings_list_view, name="api_artist_team_bookings_list"),
+    path("api/artist/teams/<int:team_id>/bookings/<int:booking_id>/", views.artist_team_booking_detail_view, name="api_artist_team_booking_detail"),
     path("api/artist/teams/<int:team_id>/bookings/<int:booking_id>/respond/", views.artist_team_booking_respond_view, name="api_artist_team_booking_respond"),
+    path("api/artist/teams/<int:team_id>/bookings/<int:booking_id>/cancel/", views.artist_team_booking_cancel_view, name="api_artist_team_booking_cancel"),
+    path("api/artist/teams/<int:team_id>/bookings/<int:booking_id>/cancellation/respond/", views.artist_team_booking_cancel_respond_view, name="api_artist_team_booking_cancel_respond"),
     path("api/artist/team-bookings/confirmations/", views.artist_member_confirmations_list_view, name="api_artist_member_confirmations_list"),
     path("api/artist/team-bookings/confirmations/<int:confirmation_id>/respond/", views.artist_member_confirmation_respond_view, name="api_artist_member_confirmation_respond"),
 
@@ -90,6 +94,7 @@ urlpatterns = [
     path("api/payments/bookings/<int:booking_id>/create-order/", views.create_razorpay_order_view, name="create_razorpay_order"),
     path("api/bookings/<int:booking_id>/create-order/", views.create_razorpay_order_view, name="api_create_razorpay_order"),
     path("api/bookings/<int:booking_id>/refund/retry/", views.retry_booking_refund_view, name="api_retry_booking_refund"),
+    path("api/team-bookings/<int:booking_id>/refund/retry/", views.team_booking_refund_retry_view, name="api_team_booking_refund_retry"),
     path("api/payments/team-bookings/<int:booking_id>/create-order/", views.create_razorpay_order_team_booking_view, name="api_create_razorpay_order_team_booking_alt"),
     path("api/team-bookings/<int:booking_id>/create-order/", views.create_razorpay_order_team_booking_view, name="api_team_booking_create_order"),
     path("api/payments/verify/", views.verify_razorpay_payment_view, name="verify_razorpay_payment"),

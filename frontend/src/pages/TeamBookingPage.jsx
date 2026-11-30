@@ -511,11 +511,11 @@ export default function TeamBookingPage({
                 type="button"
                 className="booking-submit-btn booking-success-btn"
                 onClick={() => {
-                  if (navigate) navigate('/customer-dashboard?tab=team-bookings');
-                  else window.location.assign('/customer-dashboard?tab=team-bookings');
+                  if (navigate) navigate('/customer-dashboard?tab=bookings');
+                  else window.location.assign('/customer-dashboard?tab=bookings');
                 }}
               >
-                Go to My Team Bookings
+                Go to My Bookings
               </button>
               <button
                 type="button"

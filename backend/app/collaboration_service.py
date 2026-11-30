@@ -930,19 +930,38 @@ def serialize_team_booking(tb, current_user=None, request=None):
             "response_message": conf.response_message,
         })
 
-    # Payment details (if created)
+    # Payment details (if created), scoped by role
     payment_data = None
     payment = getattr(tb, "payment", None)
     if payment:
-        payment_data = {
-            "id": payment.id,
-            "status": payment.status,
-            "amount": float(payment.amount),
-            "commission_amount": float(payment.commission_amount),
-            "artist_amount": float(payment.artist_amount),
-            "razorpay_order_id": payment.razorpay_order_id,
-            "transaction_id": payment.transaction_id,
-        }
+        paid_at_iso = (
+            payment.updated_at.isoformat()
+            if payment.status == "success" and payment.updated_at
+            else None
+        )
+        created_at_iso = payment.created_at.isoformat() if payment.created_at else None
+
+        if is_customer or is_owner:
+            payment_data = {
+                "id": payment.id,
+                "status": payment.status,
+                "amount": float(payment.amount),
+                "commission_amount": float(payment.commission_amount),
+                "artist_amount": float(payment.artist_amount),
+                "razorpay_order_id": payment.razorpay_order_id,
+                "transaction_id": payment.transaction_id,
+                "razorpay_payment_id": payment.transaction_id,
+                "paid_at": paid_at_iso,
+                "created_at": created_at_iso,
+            }
+        else:
+            payment_data = {
+                "id": payment.id,
+                "status": payment.status,
+                "amount": float(payment.amount),
+                "paid_at": paid_at_iso,
+                "created_at": created_at_iso,
+            }
 
     # Build participating members list
     participating_members_data = []
@@ -1009,6 +1028,256 @@ def serialize_team_booking(tb, current_user=None, request=None):
     can_owner_approve = bool(is_owner and tb.status == tb.Status.PENDING_OWNER_REVIEW)
     can_cancel = bool(is_customer and tb.status in [tb.Status.PENDING_OWNER_REVIEW, tb.Status.PENDING_MEMBER_CONFIRMATIONS, tb.Status.AWAITING_PAYMENT])
 
+    # Cancellation & refund audit history
+    from .models import TeamBookingCancellation, Refund
+    cancellations_qs = tb.cancellations.select_related(
+        "requested_by_user", "reviewed_by_user", "refund"
+    ).order_by("-created_at")
+    cancellations_history = []
+    active_cancellation = None
+    for c in cancellations_qs:
+        rf_data = None
+        if c.refund:
+            rf_data = {
+                "id": c.refund.id,
+                "amount": str(c.refund.amount),
+                "status": c.refund.status,
+                "razorpay_refund_id": c.refund.razorpay_refund_id or "",
+                "failure_reason": c.refund.failure_reason if (is_customer or is_owner or (current_user and current_user.is_staff)) else "",
+                "created_at": c.refund.created_at.isoformat() if c.refund.created_at else None,
+            }
+        entry = {
+            "id": c.id,
+            "cancelled_by": c.cancelled_by,
+            "status": c.status,
+            "status_display": c.get_status_display(),
+            "reason": c.reason,
+            "decision_note": c.decision_note,
+            "requested_by_name": c.requested_by_user.get_full_name() or c.requested_by_user.username if c.requested_by_user else "",
+            "reviewed_by_name": (c.reviewed_by_user.get_full_name() or c.reviewed_by_user.username) if c.reviewed_by_user else "",
+            "reviewed_at": c.reviewed_at.isoformat() if c.reviewed_at else None,
+            "policy_applied": c.policy_applied,
+            "refund_percentage": str(c.refund_percentage),
+            "paid_amount": str(c.paid_amount),
+            "refund_amount": str(c.refund_amount),
+            "retained_amount": str(c.retained_amount),
+            "platform_fee": str(c.platform_fee),
+            "artist_payout": str(c.artist_payout),
+            "refund": rf_data,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+        cancellations_history.append(entry)
+        if active_cancellation is None and c.status in (
+            TeamBookingCancellation.RequestStatus.PENDING,
+            TeamBookingCancellation.RequestStatus.APPROVED,
+        ):
+            active_cancellation = entry
+    if active_cancellation is None and cancellations_history:
+        active_cancellation = cancellations_history[0]
+
+    has_pending_or_approved_cancel = any(
+        c["status"] in (TeamBookingCancellation.RequestStatus.PENDING, TeamBookingCancellation.RequestStatus.APPROVED)
+        for c in cancellations_history
+    )
+    can_request_cancel = bool(
+        is_customer
+        and tb.status == tb.Status.CONFIRMED
+        and not is_expired
+        and not has_pending_or_approved_cancel
+    )
+    can_owner_cancel = bool(
+        is_owner
+        and tb.status in [
+            tb.Status.PENDING_OWNER_REVIEW,
+            tb.Status.PENDING_MEMBER_CONFIRMATIONS,
+            tb.Status.AWAITING_PAYMENT,
+            tb.Status.CONFIRMED,
+        ]
+        and not is_expired
+    )
+    can_review_cancellation = bool(
+        is_owner
+        and active_cancellation
+        and active_cancellation["status"] == TeamBookingCancellation.RequestStatus.PENDING
+    )
+    can_retry_refund = bool(
+        (is_customer or is_owner or (current_user and current_user.is_staff))
+        and tb.refunds.filter(status=Refund.Status.FAILED).exists()
+    )
+
+    # Contact visibility rules:
+    # 1. Customer: Can see ONLY the team owner's phone number, but ONLY AFTER the owner
+    #    and ALL selected participating artists accept the booking (e.g. awaiting_payment, confirmed, completed).
+    #    If member confirmations are still pending, or if rejected/cancelled/expired/pending_owner_review, customer cannot see owner phone.
+    # 2. Team Owner: After approving the booking (pending_member_confirmations, awaiting_payment, confirmed, completed),
+    #    can see the customer's phone number AND all participating artists' phone numbers.
+    # 3. Participating Artist: After owner approval (pending_member_confirmations, awaiting_payment, confirmed, completed),
+    #    can see the owner's phone number AND all other participating artists' phone numbers (does NOT see customer phone).
+    # 4. Non-participating members & unrelated users: CANNOT see any booking-related contact numbers.
+    # Revocation: if status is pending_owner_review, rejected, cancelled, or expired, contacts are revoked.
+
+    post_owner_approval_statuses = {
+        tb.Status.PENDING_MEMBER_CONFIRMATIONS,
+        tb.Status.AWAITING_PAYMENT,
+        tb.Status.CONFIRMED,
+        tb.Status.COMPLETED,
+    }
+    owner_has_approved = bool(tb.status in post_owner_approval_statuses and not is_expired)
+
+    # Check if all participating artists have accepted (including owner approval)
+    # A booking enters AWAITING_PAYMENT, CONFIRMED, or COMPLETED once all participating members confirm.
+    all_members_accepted = bool(
+        owner_has_approved
+        and tb.status in {tb.Status.AWAITING_PAYMENT, tb.Status.CONFIRMED, tb.Status.COMPLETED}
+    )
+    # Also verify dynamically against confirmations if total > 0
+    if owner_has_approved and tb.status == tb.Status.PENDING_MEMBER_CONFIRMATIONS:
+        # If there are member confirmations, check if all are accepted
+        total_confs = len(confirmations_data)
+        if total_confs > 0 and accepted_count == total_confs:
+            all_members_accepted = True
+
+    customer_can_see_owner_phone = bool(is_customer and all_members_accepted and not is_expired)
+    owner_can_see_contacts = bool(is_owner and owner_has_approved)
+    participating_can_see_contacts = bool(is_participating and owner_has_approved)
+
+    # Customer WhatsApp & contact helper
+    import re
+    from urllib.parse import quote
+    def _clean_wa_phone(raw_phone):
+        if not raw_phone:
+            return ""
+        digits = re.sub(r"\D", "", str(raw_phone))
+        if len(digits) == 10:
+            return f"91{digits}"
+        return digits
+
+    # Team Owner contact details for customer / participating artists
+    owner_contact = None
+    if tb.team.owner:
+        owner_obj = tb.team.owner
+        owner_phone_raw = getattr(owner_obj, "phone", "") or ""
+        owner_email_raw = getattr(owner_obj.user, "email", "") if getattr(owner_obj, "user", None) else ""
+        owner_wa_phone = _clean_wa_phone(owner_phone_raw)
+        dt_display = local_event_date.strftime("%a, %b %d, %Y at %I:%M %p") if local_event_date else "Scheduled Date"
+        owner_wa_msg = quote(
+            f"Hi {owner_obj.stage_name}, I am {tb.customer.get_full_name() or tb.customer.username}. "
+            f"Regarding our team booking #TB-{tb.id} ({tb.package_name}) on TalentHire for {tb.event_type} on {dt_display}."
+        )
+
+        if customer_can_see_owner_phone or participating_can_see_contacts:
+            owner_contact = {
+                "name": owner_obj.stage_name,
+                "phone": owner_phone_raw,
+                "email": owner_email_raw if is_customer else "",
+                "whatsapp_number": owner_phone_raw,
+                "whatsapp_url": f"https://wa.me/{owner_wa_phone}?text={owner_wa_msg}" if owner_wa_phone else "",
+            }
+
+    # Map participating artist phone numbers depending on viewer role
+    # Owner & participating artists can see all participating artists' phone numbers after owner approval
+    participating_members_data = []
+    artist_img_map = {}
+    artist_category_map = {}
+    artist_phone_map = {}
+    try:
+        for a in tb.participating_members.all():
+            img = None
+            if getattr(a, "profile_image", None):
+                try:
+                    img = request.build_absolute_uri(a.profile_image.url) if request else a.profile_image.url
+                except Exception:
+                    img = a.profile_image.url
+            artist_img_map[a.id] = img
+            if getattr(a, "category", None):
+                artist_category_map[a.id] = a.category.name
+            if (owner_can_see_contacts or participating_can_see_contacts) and getattr(a, "phone", None):
+                artist_phone_map[a.id] = a.phone or ""
+    except Exception:
+        pass
+
+    if tb.participating_members_snapshot and isinstance(tb.participating_members_snapshot, list):
+        for m in tb.participating_members_snapshot:
+            art_id = m.get("id")
+            art_phone = artist_phone_map.get(art_id, "")
+            participating_members_data.append({
+                "id": art_id,
+                "stage_name": m.get("stage_name") or "",
+                "category": m.get("category") or artist_category_map.get(art_id, ""),
+                "profile_image": artist_img_map.get(art_id),
+                "phone": art_phone,
+            })
+    else:
+        try:
+            for a in tb.participating_members.select_related("category").all():
+                img = None
+                if a.profile_image:
+                    try:
+                        img = request.build_absolute_uri(a.profile_image.url) if request else a.profile_image.url
+                    except Exception:
+                        img = a.profile_image.url
+                art_phone = artist_phone_map.get(a.id, "")
+                participating_members_data.append({
+                    "id": a.id,
+                    "stage_name": a.stage_name,
+                    "category": a.category.name if a.category else "",
+                    "profile_image": img,
+                    "phone": art_phone,
+                })
+        except Exception:
+            pass
+
+    # Customer contact details (visible only to customer themselves or team owner after owner approval)
+    customer_phone = ""
+    customer_email = ""
+    customer_whatsapp_url = ""
+    if is_customer:
+        customer_phone = tb.customer_phone or ""
+        customer_email = tb.customer.email or ""
+    elif owner_can_see_contacts:
+        customer_phone = tb.customer_phone or ""
+        customer_email = tb.customer.email or ""
+        cust_wa_phone = _clean_wa_phone(customer_phone)
+        dt_display = local_event_date.strftime("%a, %b %d, %Y at %I:%M %p") if local_event_date else "Scheduled Date"
+        caller_name = caller_artist.stage_name if caller_artist else "Artist"
+        cust_wa_msg = quote(
+            f"Hi {tb.customer.get_full_name() or tb.customer.username}, I am {caller_name} from team {tb.team.name}. "
+            f"Regarding your booking #TB-{tb.id} ({tb.package_name}) on TalentHire for {tb.event_type} on {dt_display}."
+        )
+        customer_whatsapp_url = f"https://wa.me/{cust_wa_phone}?text={cust_wa_msg}" if cust_wa_phone else ""
+
+    # Role-scoped artist payout allocations (only populated after successful payment)
+    artist_payouts_data = []
+    my_payout_data = None
+    if is_owner or is_participating:
+        for p in tb.artist_payouts.all().order_by("artist_id"):
+            payout_entry = {
+                "id": p.id,
+                "artist_id": p.artist_id,
+                "stage_name": p.artist_stage_name,
+                "category": p.artist_category,
+                "is_owner": p.is_owner,
+                "allocated_amount": str(p.allocated_amount),
+                "payout_status": p.payout_status,
+                "payout_status_display": p.get_payout_status_display(),
+                "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+            }
+            if is_owner:
+                payout_entry["payout_reference"] = p.payout_reference
+                artist_payouts_data.append(payout_entry)
+            if caller_artist and p.artist_id == caller_artist.id:
+                my_payout_data = payout_entry
+
+    # contact_sharing_active for the current caller:
+    # True only if the caller is authorized to view contact information
+    caller_contact_sharing_active = False
+    if is_customer:
+        caller_contact_sharing_active = customer_can_see_owner_phone
+    elif is_owner:
+        caller_contact_sharing_active = owner_can_see_contacts
+    elif is_participating:
+        caller_contact_sharing_active = participating_can_see_contacts
+
     return {
         "id": tb.id,
         "team": {
@@ -1017,7 +1286,10 @@ def serialize_team_booking(tb, current_user=None, request=None):
             "profile_image": team_image,
             "owner_id": tb.team.owner_id,
             "owner_name": tb.team.owner.stage_name if tb.team.owner else "",
+            "owner_contact": owner_contact,
         },
+        "owner_contact": owner_contact,
+        "contact_sharing_active": caller_contact_sharing_active,
         "package": {
             "id": tb.package_id,
             "name": tb.package_name,
@@ -1034,7 +1306,9 @@ def serialize_team_booking(tb, current_user=None, request=None):
             "id": tb.customer_id,
             "username": tb.customer.username,
             "full_name": f"{tb.customer.first_name} {tb.customer.last_name}".strip() or tb.customer.username,
-            "phone": tb.customer_phone if (is_customer or is_owner) else "",
+            "phone": customer_phone,
+            "email": customer_email,
+            "whatsapp_url": customer_whatsapp_url,
         },
         "event": {
             "type": tb.event_type,
@@ -1071,6 +1345,10 @@ def serialize_team_booking(tb, current_user=None, request=None):
             "declined": declined_count,
         },
         "payment": payment_data,
+        "cancellation": active_cancellation,
+        "cancellations_history": cancellations_history,
+        "artist_payouts": artist_payouts_data,
+        "my_payout": my_payout_data,
         "permissions": {
             "is_customer": is_customer,
             "is_owner": is_owner,
@@ -1080,9 +1358,164 @@ def serialize_team_booking(tb, current_user=None, request=None):
             "confirmation_id": caller_confirmation_id,
             "can_pay": can_pay,
             "can_cancel": can_cancel,
+            "can_request_cancel": can_request_cancel,
+            "can_owner_cancel": can_owner_cancel,
+            "can_review_cancellation": can_review_cancellation,
+            "can_retry_refund": can_retry_refund,
         },
         "created_at": tb.created_at.isoformat() if tb.created_at else None,
         "updated_at": tb.updated_at.isoformat() if tb.updated_at else None,
     }
+
+
+def calculate_team_booking_commission_and_shares(total_amount, artist_count):
+    """
+    Pure Decimal + integer-paise calculation for team booking commission and equal artist shares.
+    - 8% platform commission (ROUND_HALF_UP to 2 decimal places)
+    - 92% artist pool = total - commission
+    - Equal division in integer paise; remaining paise distributed +1 paise
+      deterministically to the first `remainder` artists.
+    Never uses floating-point arithmetic.
+    """
+    from decimal import Decimal, ROUND_HALF_UP
+
+    total = Decimal(str(total_amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    commission = (total * Decimal("0.08")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    artist_pool = total - commission
+
+    if artist_count <= 0:
+        return total, commission, artist_pool, []
+
+    pool_paise = int((artist_pool * 100).to_integral_exact())
+    base_paise, remainder_paise = divmod(pool_paise, artist_count)
+
+    shares = []
+    for idx in range(artist_count):
+        share_paise = base_paise + (1 if idx < remainder_paise else 0)
+        share_dec = (Decimal(share_paise) / Decimal(100)).quantize(Decimal("0.01"))
+        shares.append(share_dec)
+
+    if sum(shares, Decimal("0.00")) != artist_pool:
+        raise ValueError("Artist share allocation sum does not match 92% artist pool.")
+
+    return total, commission, artist_pool, shares
+
+
+def allocate_team_booking_payouts(tb, payment):
+    """
+    Idempotently creates TeamBookingArtistPayout records for all participating artists
+    of a TeamBooking after successful backend payment verification.
+    - Includes team owner ONLY if the owner is in tb.participating_members.
+    - Excludes non-participating team members.
+    - Uses deterministic artist.id ordering for fractional paise distribution.
+    - Leaves payout_status at PENDING (independent of customer Payment.Status.SUCCESS).
+    """
+    from django.db import transaction
+    from .models import TeamBookingArtistPayout, Payment
+
+    if not payment or payment.status != Payment.Status.SUCCESS:
+        return []
+
+    with transaction.atomic():
+        existing = list(TeamBookingArtistPayout.objects.filter(team_booking=tb).order_by("artist_id"))
+        if existing:
+            return existing
+
+        ordered_artists = list(tb.participating_members.select_related("category").order_by("id"))
+        if not ordered_artists:
+            return []
+
+        snapshot_by_id = {}
+        if isinstance(tb.participating_members_snapshot, list):
+            for entry in tb.participating_members_snapshot:
+                if isinstance(entry, dict) and entry.get("id") is not None:
+                    snapshot_by_id[entry["id"]] = entry
+
+        _, _, _, shares = calculate_team_booking_commission_and_shares(
+            payment.amount, len(ordered_artists)
+        )
+
+        owner_id = tb.team.owner_id if tb.team_id else None
+        created_payouts = []
+        for art, share in zip(ordered_artists, shares):
+            snap = snapshot_by_id.get(art.id, {})
+            stage_name = snap.get("stage_name") or art.stage_name
+            category_name = snap.get("category") or (art.category.name if art.category else "")
+            payout_obj, _ = TeamBookingArtistPayout.objects.get_or_create(
+                team_booking=tb,
+                artist=art,
+                defaults={
+                    "payment": payment,
+                    "artist_stage_name": stage_name,
+                    "artist_category": category_name,
+                    "is_owner": bool(owner_id and art.id == owner_id),
+                    "allocated_amount": share,
+                    "payout_status": TeamBookingArtistPayout.Status.PENDING,
+                },
+            )
+            created_payouts.append(payout_obj)
+
+        return created_payouts
+
+
+def reconcile_team_booking_payouts_on_refund(payment):
+    """
+    Reconciles 8% platform commission and 92% artist payout allocations after a
+    gateway-verified refund on a TeamBooking payment.
+    - Never marks payouts as PAID automatically.
+    - Full refund (retained <= 0): sets commission=0.00, artist_amount=0.00, and
+      marks non-PAID TeamBookingArtistPayout rows as CANCELLED with allocated_amount=0.00.
+    - Partial refund (retained > 0): recalculates 8% commission and 92% artist pool
+      on retained amount using integer-paise distribution, updating non-PAID payout rows.
+    """
+    from decimal import Decimal
+    from django.db import transaction
+    from django.db.models import Sum
+    from .models import Payment, Refund, TeamBookingArtistPayout
+
+    if not payment or not payment.team_booking_id:
+        return
+
+    with transaction.atomic():
+        locked_payment = Payment.objects.select_for_update().get(id=payment.id)
+        total_refunded = (
+            Refund.objects.filter(payment=locked_payment, status=Refund.Status.PROCESSED)
+            .aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+        if total_refunded <= Decimal("0.00"):
+            return
+
+        retained_amount = max(Decimal("0.00"), locked_payment.amount - total_refunded)
+        payouts = list(
+            TeamBookingArtistPayout.objects.select_for_update()
+            .filter(team_booking_id=locked_payment.team_booking_id)
+            .order_by("artist_id")
+        )
+
+        if retained_amount <= Decimal("0.00"):
+            locked_payment.commission_amount = Decimal("0.00")
+            locked_payment.artist_amount = Decimal("0.00")
+            locked_payment.save(update_fields=["commission_amount", "artist_amount", "updated_at"])
+
+            for p in payouts:
+                if p.payout_status != TeamBookingArtistPayout.Status.PAID:
+                    p.allocated_amount = Decimal("0.00")
+                    p.payout_status = TeamBookingArtistPayout.Status.CANCELLED
+                    p.save(update_fields=["allocated_amount", "payout_status", "updated_at"])
+        else:
+            _, net_commission, net_artist_pool, shares = calculate_team_booking_commission_and_shares(
+                retained_amount, len(payouts)
+            )
+            locked_payment.commission_amount = net_commission
+            locked_payment.artist_amount = net_artist_pool
+            locked_payment.save(update_fields=["commission_amount", "artist_amount", "updated_at"])
+
+            for p, share in zip(payouts, shares):
+                if p.payout_status != TeamBookingArtistPayout.Status.PAID:
+                    p.allocated_amount = share
+                    p.save(update_fields=["allocated_amount", "updated_at"])
+
+
 
 
