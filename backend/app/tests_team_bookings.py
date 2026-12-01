@@ -2301,6 +2301,240 @@ class TeamBookingTests(TestCase):
         self.assertEqual(cancel_rec.refund_amount, Decimal("0.00"))
         self.assertIsNone(cancel_rec.refund)
 
+    @patch("razorpay.Client")
+    def test_payment_history_and_preserved_payout_allocations_on_refunds(self, mock_client_cls):
+        """
+        Verify:
+        1. Successful team booking payment appears in customer & artist histories.
+        2. Full refund preserves original_allocated_amount (never overwritten with 0)
+           and exposes customer_refund_amount & refund_adjustment_amount.
+        3. Partial refund displays correct refunded_amount, net_paid_amount,
+           original_artist_amount, and adjusted artist_amount.
+        4. team_booking_requests appears in artist dashboard for owner & participating members,
+           and unrelated artists cannot see other artists' financial records.
+        """
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+
+        # Case A: Partial refund (50%)
+        mock_client.payment.refund.return_value = {
+            "id": "rfnd_hist_50",
+            "status": "processed",
+            "amount": 1500000,
+        }
+        dt_50 = timezone.now() + datetime.timedelta(days=5)
+        tb_50 = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="History Pack 50",
+            package_price=Decimal("30000.00"),
+            event_type="Wedding",
+            event_date=dt_50,
+            event_day=dt_50.date(),
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        tb_50.participating_members.set([self.a_aarav, self.a_benny, self.a_chitra])
+        pay_50 = Payment.objects.create(
+            team_booking=tb_50,
+            amount=Decimal("30000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("2400.00"),
+            artist_amount=Decimal("27600.00"),
+            razorpay_order_id="order_hist_50",
+            transaction_id="pay_hist_50",
+            status=Payment.Status.SUCCESS,
+        )
+        allocate_team_booking_payouts(tb_50, pay_50)
+
+        # Customer requests cancellation -> Owner approves
+        self.client.force_login(self.u_customer)
+        self.client.post(
+            f"/api/customer/team-bookings/{tb_50.id}/cancel/",
+            data=json.dumps({"reason": "Date shifted"}),
+            content_type="application/json",
+        )
+        self.client.force_login(self.u_aarav)
+        self.client.post(
+            f"/api/artist/teams/{self.team.id}/bookings/{tb_50.id}/cancellation/respond/",
+            data=json.dumps({"action": "approve"}),
+            content_type="application/json",
+        )
+
+        # Customer history API
+        self.client.force_login(self.u_customer)
+        cust_tb_res = self.client.get("/api/customer/team-bookings/")
+        self.assertEqual(cust_tb_res.status_code, 200)
+        tb_list = cust_tb_res.json().get("team_bookings") or cust_tb_res.json().get("bookings", [])
+        tb50_data = next(b for b in tb_list if b["id"] == tb_50.id)
+        self.assertEqual(tb50_data["payment"]["amount"], 30000.0)
+        self.assertEqual(tb50_data["payment"]["refunded_amount"], 15000.0)
+        self.assertEqual(tb50_data["payment"]["net_paid_amount"], 15000.0)
+        self.assertEqual(tb50_data["payment"]["refund_status"], "processed")
+
+        # Artist dashboard API (Benny)
+        self.client.force_login(self.u_benny)
+        dash_res = self.client.get("/api/artist/dashboard/")
+        self.assertEqual(dash_res.status_code, 200)
+        dash_json = dash_res.json()
+        # Check team_booking_requests
+        self.assertTrue(any(r["id"] == tb_50.id for r in dash_json.get("team_booking_requests", [])))
+        # Check payments history
+        tb50_pay = next(p for p in dash_json["payments"] if p.get("team_booking_id") == tb_50.id)
+        self.assertEqual(tb50_pay["original_artist_amount"], "9200.00")
+        self.assertEqual(tb50_pay["refund_adjustment_amount"], "4600.00")
+        self.assertEqual(tb50_pay["artist_amount"], "4600.00")
+        self.assertEqual(tb50_pay["customer_refund_amount"], "15000.00")
+
+        # Unrelated artist (Dev) must NOT see tb_50 in payments or team_booking_requests
+        self.client.force_login(self.u_dev)
+        dev_dash = self.client.get("/api/artist/dashboard/").json()
+        self.assertFalse(any(p.get("team_booking_id") == tb_50.id for p in dev_dash["payments"]))
+        self.assertFalse(any(r["id"] == tb_50.id for r in dev_dash.get("team_booking_requests", [])))
+
+        # Case B: Full refund (100%) -> original_allocated_amount preserved!
+        mock_client.payment.refund.return_value = {
+            "id": "rfnd_hist_100",
+            "status": "processed",
+            "amount": 2000000,
+        }
+        dt_100 = timezone.now() + datetime.timedelta(days=12)
+        tb_100 = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="History Pack 100",
+            package_price=Decimal("20000.00"),
+            event_type="Gala",
+            event_date=dt_100,
+            event_day=dt_100.date(),
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        tb_100.participating_members.set([self.a_aarav, self.a_benny])
+        pay_100 = Payment.objects.create(
+            team_booking=tb_100,
+            amount=Decimal("20000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("1600.00"),
+            artist_amount=Decimal("18400.00"),
+            razorpay_order_id="order_hist_100",
+            transaction_id="pay_hist_100",
+            status=Payment.Status.SUCCESS,
+        )
+        allocate_team_booking_payouts(tb_100, pay_100)
+
+        self.client.force_login(self.u_aarav)
+        self.client.post(
+            f"/api/artist/teams/{self.team.id}/bookings/{tb_100.id}/cancel/",
+            data=json.dumps({"reason": "Team unavailable"}),
+            content_type="application/json",
+        )
+
+        self.client.force_login(self.u_benny)
+        dash_100 = self.client.get("/api/artist/dashboard/").json()
+        tb100_pay = next(p for p in dash_100["payments"] if p.get("team_booking_id") == tb_100.id)
+        self.assertEqual(tb100_pay["original_artist_amount"], "9200.00")
+        self.assertEqual(tb100_pay["refund_adjustment_amount"], "9200.00")
+        self.assertEqual(tb100_pay["artist_amount"], "0.00")
+        self.assertEqual(tb100_pay["payout_status"], "cancelled")
+        self.assertEqual(tb100_pay["customer_refund_amount"], "20000.00")
+
+    @patch("razorpay.Client")
+    def test_immutable_financial_ledger_and_admin_reconciliation(self, mock_client_cls):
+        """
+        Verify TeamBookingFinancialLedger:
+        1. Automatic allocation creates 1 COMMISSION_CREDIT (+8%) and N ARTIST_ALLOCATION_CREDITs.
+        2. Duplicate allocation calls are idempotent (no duplicate ledger entries).
+        3. Full refund creates COMMISSION_REVERSAL (-8%) and ARTIST_ALLOCATION_REVERSALs.
+        4. Admin reconciliation endpoint returns both ledger entries and booking-wise reconciliation.
+        """
+        from app.models import TeamBookingFinancialLedger
+        from app.collaboration_service import reconcile_team_booking_payouts_on_refund
+
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.payment.refund.return_value = {
+            "id": "rfnd_ledger_100",
+            "status": "processed",
+            "amount": 1500000,
+        }
+
+        dt = timezone.now() + datetime.timedelta(days=10)
+        tb = TeamBooking.objects.create(
+            customer=self.u_customer,
+            team=self.team,
+            package=self.pkg,
+            package_name="Ledger Pack",
+            package_price=Decimal("15000.00"),
+            event_type="Concert",
+            event_date=dt,
+            event_day=dt.date(),
+            status=TeamBooking.Status.CONFIRMED,
+        )
+        tb.participating_members.set([self.a_aarav, self.a_benny])
+        pay = Payment.objects.create(
+            team_booking=tb,
+            amount=Decimal("15000.00"),
+            commission_percentage=Decimal("8.00"),
+            commission_amount=Decimal("1200.00"),
+            artist_amount=Decimal("13800.00"),
+            razorpay_order_id="order_ledger_1",
+            transaction_id="pay_ledger_1",
+            status=Payment.Status.SUCCESS,
+        )
+        allocate_team_booking_payouts(tb, pay)
+        # Idempotent retry
+        allocate_team_booking_payouts(tb, pay)
+
+        credits = TeamBookingFinancialLedger.objects.filter(team_booking=tb)
+        self.assertEqual(credits.count(), 3)  # 1 commission + 2 artists
+        comm_credit = credits.get(entry_type=TeamBookingFinancialLedger.EntryType.COMMISSION_CREDIT)
+        self.assertEqual(comm_credit.amount, Decimal("1200.00"))
+
+        # Full refund via owner cancellation
+        self.client.force_login(self.u_aarav)
+        self.client.post(
+            f"/api/artist/teams/{self.team.id}/bookings/{tb.id}/cancel/",
+            data=json.dumps({"reason": "Cancelled"}),
+            content_type="application/json",
+        )
+        # Duplicate reconciliation call must be idempotent
+        reconcile_team_booking_payouts_on_refund(pay)
+
+        all_entries = TeamBookingFinancialLedger.objects.filter(team_booking=tb)
+        self.assertEqual(all_entries.count(), 6)  # 3 credits + 3 reversals
+        comm_rev = all_entries.get(entry_type=TeamBookingFinancialLedger.EntryType.COMMISSION_REVERSAL)
+        self.assertEqual(comm_rev.amount, Decimal("-1200.00"))
+
+        # Admin reconciliation endpoint
+        admin_user = User.objects.create_user(
+            username="admin_ledger", email="adm_l@example.com", password="password123", is_staff=True
+        )
+        self.client.force_login(admin_user)
+        rec_res = self.client.get("/api/admin/finance/team-reconciliation/")
+        self.assertEqual(rec_res.status_code, 200)
+        rec_data = rec_res.json()
+        tb_rec = next(r for r in rec_data["reconciliations"] if r["team_booking_id"] == tb.id)
+        self.assertEqual(tb_rec["gross_paid"], "15000.00")
+        self.assertEqual(tb_rec["refunded_amount"], "15000.00")
+        self.assertEqual(tb_rec["net_commission"], "0.00")
+        self.assertEqual(tb_rec["net_artist_pool"], "0.00")
+
+        # Verify distinct allocation vs refund timestamps in artist dashboard API
+        from app.models import Refund
+        rf = Refund.objects.get(team_booking=tb)
+        later_dt = timezone.now() + datetime.timedelta(minutes=5)
+        Refund.objects.filter(id=rf.id).update(updated_at=later_dt)
+        self.client.force_login(self.u_benny)
+        benny_dash = self.client.get("/api/artist/dashboard/").json()
+        tb_pay = next(p for p in benny_dash["payments"] if p.get("team_booking_id") == tb.id)
+        self.assertIsNotNone(tb_pay["refund_date"])
+        self.assertIsNotNone(tb_pay["refund_created_at_iso"])
+        self.assertNotEqual(tb_pay["date"], tb_pay["refund_date"])
+
+
+
+
 
 
 

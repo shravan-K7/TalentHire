@@ -23,7 +23,9 @@ import {
   fetchArtistPendingReschedulingRequests,
   respondArtistReschedulingRequest,
   submitSupportInquiry,
+  fetchArtistTeamBookingDetail,
 } from "../js/auth";
+import ArtistTeamBookingDetail from "../components/artist/ArtistTeamBookingDetail";
 import {
   LayoutDashboard,
   UserRound,
@@ -292,6 +294,7 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
   const [artistCancelReason, setArtistCancelReason] = useState("");
   const [artistCancelSubmitting, setArtistCancelSubmitting] = useState(false);
   const [artistCancelError, setArtistCancelError] = useState("");
+  const [selectedTeamBookingDetail, setSelectedTeamBookingDetail] = useState(null);
 
   // Support Inquiry State
   const [supportForm, setSupportForm] = useState({ subject: "", message: "" });
@@ -1675,10 +1678,42 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
     return true;
   });
 
+  const sortedPaymentRows = filteredPayments
+    .flatMap((pay) => {
+      const adjAmt = Number(pay.refund_adjustment_amount || 0);
+      const hasAdjustment = Boolean(pay.is_team_booking && adjAmt > 0);
+      const items = [
+        {
+          ...pay,
+          _rowType: "credit",
+          _rowKey: String(pay.id),
+          _sortIso: pay.created_at_iso || "",
+          _sortTie: 0,
+        },
+      ];
+      if (hasAdjustment) {
+        items.push({
+          ...pay,
+          _rowType: "adjustment",
+          _rowKey: `${pay.id}-adj`,
+          _sortIso: pay.refund_created_at_iso || pay.created_at_iso || "",
+          _sortTie: 1,
+        });
+      }
+      return items;
+    })
+    .sort((a, b) => {
+      const ta = a._sortIso ? new Date(a._sortIso).getTime() : 0;
+      const tb = b._sortIso ? new Date(b._sortIso).getTime() : 0;
+      if (tb !== ta) return tb - ta;
+      if (b._sortTie !== a._sortTie) return b._sortTie - a._sortTie;
+      return String(b._rowKey).localeCompare(String(a._rowKey));
+    });
+
   const payItemsPerPage = 5;
-  const payTotalPages = Math.max(1, Math.ceil(filteredPayments.length / payItemsPerPage));
+  const payTotalPages = Math.max(1, Math.ceil(sortedPaymentRows.length / payItemsPerPage));
   const currentPayPage = Math.min(payPage, payTotalPages);
-  const paginatedPayments = filteredPayments.slice(
+  const paginatedPayments = sortedPaymentRows.slice(
     (currentPayPage - 1) * payItemsPerPage,
     currentPayPage * payItemsPerPage
   );
@@ -3538,6 +3573,24 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
           {activeTab === "requests" && (
             <div className="artist-req-page">
               {/* Header: Title + Subtitle + Sort Dropdown */}
+              {selectedTeamBookingDetail ? (
+                <ArtistTeamBookingDetail
+                  booking={selectedTeamBookingDetail}
+                  onBack={() => setSelectedTeamBookingDetail(null)}
+                  onRetry={async () => {
+                    try {
+                      const res = await fetchArtistTeamBookingDetail(
+                        selectedTeamBookingDetail.team?.id,
+                        selectedTeamBookingDetail.id,
+                      );
+                      if (res?.booking) setSelectedTeamBookingDetail(res.booking);
+                    } catch (err) {
+                      console.error("Failed to refresh team booking detail:", err);
+                    }
+                  }}
+                />
+              ) : (
+                <>
               <div className="artist-req-header">
                 <div>
                   <h1 className="artist-req-title">Booking Requests</h1>
@@ -3959,6 +4012,72 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* Collaboration Team Booking Requests */}
+              {Array.isArray(data?.team_booking_requests) &&
+                data.team_booking_requests.length > 0 && (
+                  <div style={{ marginTop: "28px" }}>
+                    <h2 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#fff", marginBottom: "12px" }}>
+                      Collaboration Team Booking Requests ({data.team_booking_requests.length})
+                    </h2>
+                    <div className="artist-req-list">
+                      {data.team_booking_requests.map((tb) => (
+                        <div key={`tb-req-${tb.id}`} className="artist-req-card">
+                          <div className="artist-req-card-main">
+                            <div className="artist-req-card-top">
+                              <span
+                                style={{
+                                  fontSize: "0.72rem",
+                                  fontWeight: 700,
+                                  color: "#FF5722",
+                                  background: "rgba(255, 87, 34, 0.12)",
+                                  border: "1px solid rgba(255, 87, 34, 0.35)",
+                                  padding: "2px 8px",
+                                  borderRadius: "999px",
+                                  marginRight: "8px",
+                                }}
+                              >
+                                Team Booking #TB-{tb.id}
+                              </span>
+                              <span className="artist-req-event-title">
+                                {tb.team?.name} — {tb.package?.name}
+                              </span>
+                            </div>
+                            <div className="artist-req-meta" style={{ marginTop: "6px", color: "#a1a1aa", fontSize: "0.86rem" }}>
+                              <span>
+                                Customer: <strong style={{ color: "#fff" }}>{tb.customer?.full_name || tb.customer?.username}</strong>
+                              </span>
+                              {" · "}
+                              <span>{tb.event?.date_display || "TBD"}</span>
+                              {tb.event?.location ? ` · ${tb.event.location}` : ""}
+                            </div>
+                          </div>
+                          <div className="artist-req-card-actions" style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                            <span className={`artist-status-pill ${tb.status}`}>
+                              {tb.status_display || formatBookingStatus(tb.status)}
+                            </span>
+                            <button
+                              type="button"
+                              className="artist-btn-view"
+                              onClick={async () => {
+                                try {
+                                  const res = await fetchArtistTeamBookingDetail(tb.team?.id, tb.id);
+                                  setSelectedTeamBookingDetail(res?.booking || tb);
+                                } catch {
+                                  setSelectedTeamBookingDetail(tb);
+                                }
+                              }}
+                            >
+                              View Details
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                </>
               )}
             </div>
           )}
@@ -4980,88 +5099,179 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {paginatedPayments.map((pay) => (
-                          <tr key={pay.id}>
-                            <td>
-                              <span className="artist-pay-tx-id">
-                                {pay.transaction_id || `PAY-${String(pay.id).padStart(4, "0")}`}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="artist-pay-event-cell">
-                                <span className="artist-pay-event-title">
-                                  {pay.event_type || "Booking"}
+                        {paginatedPayments.map((pay) => {
+                          if (pay._rowType === "adjustment") {
+                            const adjAmt = Number(pay.refund_adjustment_amount || 0);
+                            const isAlreadyPaid = pay.payout_status === "paid";
+                            return (
+                              <tr key={pay._rowKey} style={{ background: "rgba(245, 158, 11, 0.04)" }}>
+                                <td>
+                                  <span className="artist-pay-tx-id" style={{ color: "#f59e0b" }}>
+                                    {isAlreadyPaid ? "REC" : "ADJ"}-{pay.booking_reference || pay.booking_id}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div className="artist-pay-event-cell">
+                                    <span className="artist-pay-event-title" style={{ color: "#f59e0b" }}>
+                                      {isAlreadyPaid
+                                        ? `Recovery / Settlement (${pay.event_type || "Team Booking"})`
+                                        : `Refund Adjustment (${pay.event_type || "Team Booking"})`}
+                                    </span>
+                                    <span className="artist-pay-booking-ref" style={{ color: "#888" }}>
+                                      {isAlreadyPaid
+                                        ? "Bank recovery / settlement required"
+                                        : "Allocation reversed — not a bank debit"}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td>
+                                  <span className="artist-pay-customer">{pay.customer_name}</span>
+                                  {Number(pay.customer_refund_amount || 0) > 0 && (
+                                    <div style={{ fontSize: "0.72rem", color: "#888" }}>
+                                      Customer Refund: ₹{formatPrice(pay.customer_refund_amount)}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className="artist-pay-datetime">{pay.refund_date || pay.date}</span>
+                                </td>
+                                <td>
+                                  <span className="artist-pay-amount" style={{ color: "#f59e0b" }}>
+                                    −₹{formatPrice(adjAmt)}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className="artist-pay-pill refunded">
+                                    {pay.payout_status === "cancelled" ? "Allocation Cancelled" : "Adjusted"}
+                                  </span>
+                                </td>
+                                <td style={{ textAlign: "right" }}>
+                                  <button
+                                    type="button"
+                                    className="artist-pay-btn-receipt"
+                                    onClick={() => setReceiptItem(pay)}
+                                    title="View adjustment details"
+                                  >
+                                    View Receipt
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          const origEarn = pay.is_team_booking
+                            ? pay.original_artist_amount || pay.artist_amount || pay.amount
+                            : pay.artist_amount || pay.amount;
+                          const adjAmt = Number(pay.refund_adjustment_amount || 0);
+                          const hasAdjustment = pay.is_team_booking && adjAmt > 0;
+                          const earnSign = pay.status === "failed" ? "" : "+";
+
+                          return (
+                            <tr key={pay._rowKey || pay.id}>
+                              <td>
+                                <span className="artist-pay-tx-id">
+                                  {pay.transaction_id || `PAY-${String(pay.id).padStart(4, "0")}`}
                                 </span>
-                                <span className="artist-pay-booking-ref">
-                                  {pay.booking_reference || `BK-${pay.booking_id}`}
-                                </span>
-                              </div>
-                            </td>
-                            <td>
-                              <span className="artist-pay-customer">
-                                {pay.customer_name}
-                              </span>
-                            </td>
-                            <td>
-                              <span className="artist-pay-datetime">
-                                {pay.date}
-                              </span>
-                            </td>
-                            <td>
-                              <span className="artist-pay-amount">
-                                ₹{formatPrice(pay.artist_amount || pay.amount)}
-                              </span>
-                            </td>
-                            <td>
-                              <span
-                                className={`artist-pay-pill ${
-                                  pay.status === "success"
-                                    ? "success"
-                                    : pay.status === "pending"
-                                    ? "pending"
-                                    : pay.status?.includes("refund")
-                                    ? "refunded"
-                                    : "failed"
-                                }`}
-                              >
-                                {pay.status === "success"
-                                  ? pay.is_team_booking
-                                    ? "Customer Paid"
-                                    : "Completed"
-                                  : pay.status === "pending"
-                                  ? "Pending"
-                                  : formatBookingStatus(pay.status)}
-                              </span>
-                              {pay.is_team_booking && pay.payout_status && (
-                                <div
-                                  style={{
-                                    marginTop: "4px",
-                                    fontSize: "0.72rem",
-                                    fontWeight: 700,
-                                    color:
-                                      pay.payout_status === "paid"
-                                        ? "#10b981"
-                                        : pay.payout_status === "failed"
-                                          ? "#ef4444"
-                                          : "#f59e0b",
-                                  }}
-                                >
-                                  Payout: {pay.payout_status_display || pay.payout_status}
+                              </td>
+                              <td>
+                                <div className="artist-pay-event-cell">
+                                  <span className="artist-pay-event-title">
+                                    {pay.event_type || "Booking"}
+                                  </span>
+                                  <span className="artist-pay-booking-ref">
+                                    {pay.booking_reference || `BK-${pay.booking_id}`}
+                                  </span>
                                 </div>
-                              )}
-                            </td>
-                            <td style={{ textAlign: "right" }}>
-                              <button
-                                type="button"
-                                className="artist-pay-btn-receipt"
-                                onClick={() => setReceiptItem(pay)}
-                                title="View transaction receipt"
-                              >
-                                View Receipt
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td>
+                                <span className="artist-pay-customer">
+                                  {pay.customer_name}
+                                </span>
+                              </td>
+                              <td>
+                                <span className="artist-pay-datetime">
+                                  {pay.date}
+                                </span>
+                              </td>
+                              <td>
+                                <span
+                                  className="artist-pay-amount"
+                                  style={{ color: earnSign === "+" ? "#4ade80" : undefined }}
+                                >
+                                  {earnSign}₹{formatPrice(origEarn)}
+                                </span>
+                                {hasAdjustment && (
+                                  <div style={{ fontSize: "0.73rem", color: "#9ca3af", marginTop: "2px", lineHeight: 1.35 }}>
+                                    <div>
+                                      {pay.payout_status === "cancelled"
+                                        ? "Allocation Cancelled / Reversed"
+                                        : "Allocation Adjusted"}
+                                    </div>
+                                    <div>
+                                      Net Payable: <strong style={{ color: "#e5e5e5" }}>₹{formatPrice(pay.artist_amount)}</strong>
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                <span
+                                  className={`artist-pay-pill ${
+                                    pay.status === "success"
+                                      ? "success"
+                                      : pay.status === "pending"
+                                      ? "pending"
+                                      : pay.status?.includes("refund")
+                                      ? "refunded"
+                                      : "failed"
+                                  }`}
+                                >
+                                  {pay.status === "success"
+                                    ? pay.is_team_booking
+                                      ? "Customer Paid"
+                                      : "Completed"
+                                    : pay.status === "pending"
+                                    ? "Pending"
+                                    : formatBookingStatus(pay.status)}
+                                </span>
+                                {pay.is_team_booking && pay.payout_status && (
+                                  <div
+                                    style={{
+                                      marginTop: "4px",
+                                      fontSize: "0.72rem",
+                                      fontWeight: 700,
+                                      color:
+                                        pay.payout_status === "paid"
+                                          ? "#10b981"
+                                          : pay.payout_status === "cancelled"
+                                            ? "#9ca3af"
+                                            : pay.payout_status === "failed"
+                                              ? "#ef4444"
+                                              : "#f59e0b",
+                                    }}
+                                  >
+                                    {pay.payout_status === "paid"
+                                      ? "Bank Payout: Paid"
+                                      : pay.payout_status === "cancelled"
+                                        ? "Allocation: Reversed"
+                                        : pay.payout_status === "failed"
+                                          ? "Allocation: Failed"
+                                          : "Allocation: Credited"}
+                                  </div>
+                                )}
+                              </td>
+                              <td style={{ textAlign: "right" }}>
+                                <button
+                                  type="button"
+                                  className="artist-pay-btn-receipt"
+                                  onClick={() => setReceiptItem(pay)}
+                                  title="View transaction receipt"
+                                >
+                                  View Receipt
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

@@ -135,6 +135,13 @@ export async function fetchAdminTeamCancellations() {
   return handleResponse(response);
 }
 
+export async function fetchAdminTeamReconciliation() {
+  const response = await fetch(`${BASE_URL}/finance/team-reconciliation/`, {
+    credentials: 'include',
+  });
+  return handleResponse(response);
+}
+
 export async function respondAdminTeamCancellation(bookingId, action, decisionNote = '') {
   const csrfToken = await getCsrfToken();
   const response = await fetch(`${BASE_URL}/team-bookings/${bookingId}/cancellation/respond/`, {

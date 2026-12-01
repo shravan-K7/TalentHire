@@ -985,6 +985,68 @@ def admin_team_cancellations_list_view(request):
     })
 
 
+@require_GET
+@admin_required
+def admin_team_reconciliation_view(request):
+    """
+    Returns immutable TeamBookingFinancialLedger entries (commission credits & reversals)
+    and booking-wise financial reconciliation for TeamBookings.
+    """
+    from app.models import TeamBookingFinancialLedger, TeamBooking
+    ledger_qs = TeamBookingFinancialLedger.objects.select_related(
+        "team_booking__team",
+        "payment",
+        "refund",
+        "artist",
+    ).order_by("-created_at", "-id")[:100]
+
+    ledger_entries = [
+        {
+            "id": le.id,
+            "entry_type": le.entry_type,
+            "entry_type_display": le.get_entry_type_display(),
+            "booking_ref": f"#TB-{le.team_booking_id:04d}",
+            "team_name": le.team_booking.team.name if le.team_booking and le.team_booking.team else "",
+            "artist_name": le.artist.stage_name if le.artist else "TalentHire Platform",
+            "amount": str(le.amount),
+            "description": le.description,
+            "razorpay_refund_id": le.refund.razorpay_refund_id if le.refund else None,
+            "created_at": le.created_at.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M %p"),
+        }
+        for le in ledger_qs
+    ]
+
+    paid_tbs = TeamBooking.objects.filter(payment__isnull=False).select_related(
+        "team", "customer", "payment"
+    ).order_by("-created_at")[:50]
+    reconciliations = []
+    for tb in paid_tbs:
+        p = tb.payment
+        refunded = (
+            Refund.objects.filter(payment=p, status=Refund.Status.PROCESSED)
+            .aggregate(t=Sum("amount"))["t"]
+            or Decimal("0.00")
+        )
+        reconciliations.append({
+            "team_booking_id": tb.id,
+            "booking_ref": f"#TB-{tb.id:04d}",
+            "team_name": tb.team.name if tb.team else "",
+            "customer": tb.customer.get_full_name() or tb.customer.username,
+            "booking_status": tb.status,
+            "payment_status": p.status,
+            "gross_paid": str(p.amount),
+            "refunded_amount": str(refunded),
+            "net_commission": str(p.commission_amount),
+            "net_artist_pool": str(p.artist_amount),
+        })
+
+    return JsonResponse({
+        "success": True,
+        "ledger_entries": ledger_entries,
+        "reconciliations": reconciliations,
+    })
+
+
 @csrf_protect
 @require_POST
 @admin_required

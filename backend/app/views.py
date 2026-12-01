@@ -4459,6 +4459,7 @@ def artist_dashboard_view(request):
         )
 
     # Append Team Booking Payout allocations to payments_list
+    from django.db.models import Sum as DjangoSum
     for tp in team_payouts_qs:
         is_tb_owner = bool(
             tp.team_booking and tp.team_booking.team and tp.team_booking.team.owner_id == artist.id
@@ -4468,16 +4469,62 @@ def artist_dashboard_view(request):
             if (is_tb_owner and tp.payment and tp.payment.transaction_id)
             else f"TB-SHARE-{tp.id:04d}"
         )
+        orig_amt = tp.original_allocated_amount if tp.original_allocated_amount is not None else tp.allocated_amount
+        adj_amt = tp.refunded_adjustment_amount
+        if (
+            tp.original_allocated_amount is None
+            and tp.payout_status == TeamBookingArtistPayout.Status.CANCELLED
+            and tp.allocated_amount == Decimal("0.00")
+            and tp.payment_id
+            and tp.payment.amount > Decimal("0.00")
+        ):
+            from .collaboration_service import calculate_team_booking_commission_and_shares
+            all_payouts = list(
+                TeamBookingArtistPayout.objects.filter(team_booking_id=tp.team_booking_id).order_by("artist_id")
+            )
+            if all_payouts:
+                _, _, _, orig_shares = calculate_team_booking_commission_and_shares(tp.payment.amount, len(all_payouts))
+                for p_item, s_val in zip(all_payouts, orig_shares):
+                    if p_item.id == tp.id:
+                        orig_amt = s_val
+                        adj_amt = s_val
+                        break
+        cust_refund_total = Decimal("0.00")
+        latest_rf_status = None
+        refund_date_str = None
+        refund_created_at_iso = None
+        if tp.payment_id:
+            cust_refund_total = (
+                Refund.objects.filter(payment=tp.payment, status=Refund.Status.PROCESSED)
+                .aggregate(total=DjangoSum("amount"))["total"]
+                or Decimal("0.00")
+            )
+            latest_rf = Refund.objects.filter(payment=tp.payment).order_by("-created_at").first()
+            latest_rf_status = latest_rf.status if latest_rf else None
+            if latest_rf and latest_rf.status == Refund.Status.PROCESSED:
+                rf_dt = latest_rf.updated_at or latest_rf.created_at
+                if rf_dt:
+                    refund_date_str = timezone.localtime(rf_dt, timezone=kolkata_tz).strftime("%b %d, %Y • %I:%M %p")
+                    refund_created_at_iso = rf_dt.isoformat()
+
         payments_list.append({
             "id": f"tb-pay-{tp.id}",
             "booking_id": tp.team_booking_id,
+            "team_booking_id": tp.team_booking_id,
+            "team_id": tp.team_booking.team_id if tp.team_booking else None,
             "is_team_booking": True,
             "team_name": tp.team_booking.team.name if tp.team_booking and tp.team_booking.team else "",
             "package_name": tp.team_booking.package_name if tp.team_booking else "",
             "event_type": f"{tp.team_booking.event_type} (Team)" if tp.team_booking else "Team Booking",
             "booking_reference": f"TB-{tp.team_booking_id}",
-            "amount": str(tp.payment.amount if tp.payment else tp.allocated_amount),
+            "amount": str(tp.payment.amount if tp.payment else orig_amt),
+            "original_artist_amount": str(orig_amt),
+            "refund_adjustment_amount": str(adj_amt),
             "artist_amount": str(tp.allocated_amount),
+            "customer_refund_amount": str(cust_refund_total),
+            "refund_status": latest_rf_status,
+            "refund_date": refund_date_str,
+            "refund_created_at_iso": refund_created_at_iso,
             "status": tp.payment.status if tp.payment else "success",
             "payout_status": tp.payout_status,
             "payout_status_display": tp.get_payout_status_display(),
@@ -4578,8 +4625,25 @@ def artist_dashboard_view(request):
     # Categories list for profile editing
     categories_list = list(Category.objects.all().values("id", "name"))
 
+    # Team booking requests where artist is team owner or participating member
+    from django.db.models import Q
+    from .models import TeamBooking
+    from .collaboration_service import serialize_team_booking
+    tb_requests_qs = (
+        TeamBooking.objects.filter(Q(team__owner=artist) | Q(participating_members=artist))
+        .select_related("team", "team__owner", "package", "customer", "district")
+        .prefetch_related("participating_members", "member_confirmations")
+        .distinct()
+        .order_by("-created_at")[:50]
+    )
+    team_booking_requests = [
+        serialize_team_booking(tb, current_user=request.user, request=request)
+        for tb in tb_requests_qs
+    ]
+
     return JsonResponse(
         {
+            "team_booking_requests": team_booking_requests,
             "artist": {
                 "id": artist.id,
                 "stage_name": artist.stage_name,

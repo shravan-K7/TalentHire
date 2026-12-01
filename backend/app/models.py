@@ -1470,10 +1470,23 @@ class TeamBookingArtistPayout(models.Model):
     is_owner = models.BooleanField(default=False)
 
     # Financial snapshot (Decimal only)
+    original_allocated_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Immutable original artist share from the 92% artist pool before any refund adjustments (INR)",
+    )
+    refunded_adjustment_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Amount reversed/adjusted from original_allocated_amount due to customer refund (INR)",
+    )
     allocated_amount = models.DecimalField(
         max_digits=10,
         decimal_places=2,
-        help_text="Artist's equal share from the 92% artist pool (INR)",
+        help_text="Final net artist share after any refund adjustments (INR)",
     )
     payout_status = models.CharField(
         max_length=20,
@@ -1608,6 +1621,75 @@ class TeamBookingCancellation(models.Model):
             f"TeamBookingCancellation #{self.id}: TB#{self.team_booking_id} "
             f"by {self.cancelled_by} ({self.status})"
         )
+
+
+class TeamBookingFinancialLedger(models.Model):
+    """
+    Immutable append-only financial ledger for TeamBooking allocations and refund reversals.
+    - Credits (+amount) are recorded once upon verified Razorpay payment.
+    - Reversals (-amount) are recorded once upon verified Razorpay refund.
+    - Idempotency key prevents duplicate entries on webhook/callback retries.
+    """
+    class EntryType(models.TextChoices):
+        COMMISSION_CREDIT = "commission_credit", "Platform Commission Credit"
+        COMMISSION_REVERSAL = "commission_reversal", "Platform Commission Reversal"
+        ARTIST_ALLOCATION_CREDIT = "artist_allocation_credit", "Artist Allocation Credit"
+        ARTIST_ALLOCATION_REVERSAL = "artist_allocation_reversal", "Artist Allocation Reversal"
+
+    entry_type = models.CharField(
+        max_length=40,
+        choices=EntryType.choices,
+        db_index=True,
+    )
+    team_booking = models.ForeignKey(
+        TeamBooking,
+        on_delete=models.PROTECT,
+        related_name="ledger_entries",
+    )
+    payment = models.ForeignKey(
+        Payment,
+        on_delete=models.PROTECT,
+        related_name="team_ledger_entries",
+    )
+    refund = models.ForeignKey(
+        Refund,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="team_ledger_entries",
+    )
+    artist = models.ForeignKey(
+        ArtistProfile,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="team_ledger_entries",
+    )
+    payout = models.ForeignKey(
+        TeamBookingArtistPayout,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="ledger_entries",
+    )
+    amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        help_text="Signed amount in INR (+ for credits, - for reversals)",
+    )
+    idempotency_key = models.CharField(
+        max_length=150,
+        unique=True,
+    )
+    description = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"Ledger #{self.id}: {self.entry_type} TB#{self.team_booking_id} ({self.amount})"
+
 
 
 

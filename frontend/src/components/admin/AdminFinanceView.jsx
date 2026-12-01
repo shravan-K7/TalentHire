@@ -4,6 +4,7 @@ import {
   fetchAdminTransactions,
   fetchAdminRefunds,
   fetchAdminTeamCancellations,
+  fetchAdminTeamReconciliation,
   respondAdminTeamCancellation,
 } from "../../services/adminService";
 
@@ -12,6 +13,8 @@ export default function AdminFinanceView({ initialTab = "transactions" }) {
   const [transactions, setTransactions] = useState([]);
   const [refunds, setRefunds] = useState([]);
   const [teamCancellations, setTeamCancellations] = useState([]);
+  const [reconciliations, setReconciliations] = useState([]);
+  const [ledgerEntries, setLedgerEntries] = useState([]);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [summary, setSummary] = useState({});
   const [loading, setLoading] = useState(true);
@@ -27,6 +30,10 @@ export default function AdminFinanceView({ initialTab = "transactions" }) {
         ]);
         setRefunds(refData.refunds || []);
         setTeamCancellations(cancelData.cancellations || []);
+      } else if (activeTab === "reconciliation") {
+        const recData = await fetchAdminTeamReconciliation();
+        setReconciliations(recData.reconciliations || []);
+        setLedgerEntries(recData.ledger_entries || []);
       } else {
         const data = await fetchAdminTransactions({ search });
         setTransactions(data.transactions || []);
@@ -110,6 +117,13 @@ export default function AdminFinanceView({ initialTab = "transactions" }) {
           >
             Refunds & Cancellations
           </button>
+          <button
+            type="button"
+            className={`admin-filter-tab ${activeTab === "reconciliation" ? "active" : ""}`}
+            onClick={() => setActiveTab("reconciliation")}
+          >
+            Team Reconciliation
+          </button>
         </div>
 
         {activeTab === "transactions" && (
@@ -189,6 +203,95 @@ export default function AdminFinanceView({ initialTab = "transactions" }) {
                 )}
               </tbody>
             </table>
+          ) : activeTab === "reconciliation" ? (
+            <div>
+              <h3 style={{ margin: "0 0 12px", fontSize: "1rem", color: "#fff" }}>
+                Booking-Wise Financial Reconciliation
+              </h3>
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Booking</th>
+                    <th>Team</th>
+                    <th>Customer</th>
+                    <th>Gross Paid</th>
+                    <th>Refunded</th>
+                    <th>Net Commission (8%)</th>
+                    <th>Net Artist Pool (92%)</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reconciliations.length > 0 ? (
+                    reconciliations.map((rec) => (
+                      <tr key={rec.team_booking_id}>
+                        <td className="strong">{rec.booking_ref}</td>
+                        <td>{rec.team_name}</td>
+                        <td>{rec.customer}</td>
+                        <td>₹{Number(rec.gross_paid).toLocaleString("en-IN")}</td>
+                        <td style={{ color: "#f59e0b" }}>₹{Number(rec.refunded_amount).toLocaleString("en-IN")}</td>
+                        <td style={{ color: "var(--admin-accent)" }}>₹{Number(rec.net_commission).toLocaleString("en-IN")}</td>
+                        <td style={{ color: "var(--admin-status-success)" }}>₹{Number(rec.net_artist_pool).toLocaleString("en-IN")}</td>
+                        <td>
+                          <span className={`admin-status-pill ${rec.payment_status.toLowerCase()}`}>
+                            {rec.payment_status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan="8" style={{ textAlign: "center", padding: "24px", color: "#888" }}>
+                        No team booking financial records found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+
+              <div style={{ marginTop: "28px", paddingTop: "18px", borderTop: "1px solid var(--admin-border)" }}>
+                <h3 style={{ margin: "0 0 12px", fontSize: "1rem", color: "#fff" }}>
+                  Immutable Commission & Allocation Ledger
+                </h3>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Booking</th>
+                      <th>Type</th>
+                      <th>Party</th>
+                      <th>Amount</th>
+                      <th>Description</th>
+                      <th>Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ledgerEntries.length > 0 ? (
+                      ledgerEntries.map((le) => {
+                        const amt = Number(le.amount);
+                        return (
+                          <tr key={le.id}>
+                            <td className="strong">{le.booking_ref}</td>
+                            <td>{le.entry_type_display}</td>
+                            <td>{le.artist_name}</td>
+                            <td className="strong" style={{ color: amt >= 0 ? "#4ade80" : "#f59e0b" }}>
+                              {amt >= 0 ? `+₹${amt.toLocaleString("en-IN")}` : `−₹${Math.abs(amt).toLocaleString("en-IN")}`}
+                            </td>
+                            <td>{le.description}</td>
+                            <td>{le.created_at}</td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan="6" style={{ textAlign: "center", padding: "24px", color: "#888" }}>
+                          No ledger entries recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           ) : (
             <div>
               <table className="admin-table">

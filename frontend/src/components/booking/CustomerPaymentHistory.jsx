@@ -60,12 +60,14 @@ function formatCurrency(val) {
 
 export default function CustomerPaymentHistory({
   bookings = [],
+  teamBookings = [],
   payments = [],
   loading = false,
   error = null,
   onOpenReceipt,
   onPayNow,
   onViewDetails,
+  onViewTeamDetails,
   paymentLoadingId = null,
   showToast,
   onRefresh,
@@ -208,8 +210,17 @@ export default function CustomerPaymentHistory({
         p?.artist_name ||
         "Artist";
 
+      const refundedAmt = p?.refunded_amount ? Number(p.refunded_amount) : 0;
+      const netPaidAmt =
+        p?.net_paid_amount !== undefined && p?.net_paid_amount !== null
+          ? Number(p.net_paid_amount)
+          : amount !== null
+            ? Math.max(0, amount - refundedAmt)
+            : null;
+
       list.push({
         key: `txn-booking-${b.id}${p ? `-pay-${p.id}` : ""}`,
+        isTeamBooking: false,
         bookingId: b.id,
         displayBookingId: `#BK-${b.id}`,
         artistName,
@@ -217,12 +228,132 @@ export default function CustomerPaymentHistory({
         statusKey,
         statusLabel,
         amount,
+        refundedAmount: refundedAmt,
+        netPaidAmount: netPaidAmt,
+        refundStatus: p?.refund_status || null,
         dateStr,
         timeStr,
         parsedDate,
         booking: b,
         payment: p,
       });
+    });
+
+    // Include Team Bookings with payments or awaiting payment
+    (teamBookings || []).forEach((tb) => {
+      const p = tb.payment || null;
+      if (!p && tb.status !== "awaiting_payment") return;
+
+      const isCaptured =
+        p &&
+        (p.status === "success" ||
+          p.status === "SUCCESS" ||
+          p.status === "completed" ||
+          p.status === "COMPLETED" ||
+          p.status === "paid" ||
+          p.status === "PAID" ||
+          p.status === "refunded" ||
+          p.status === "REFUNDED" ||
+          p.status === "partially_refunded" ||
+          p.status === "PARTIALLY_REFUNDED");
+
+      // Do not display unpaid/cancelled bookings as positive payment transactions
+      if (tb.status === "cancelled" && !isCaptured) {
+        return;
+      }
+
+      const dateSource = p?.paid_at || p?.created_at || tb.created_at;
+      const parsedDate = parseDate(dateSource);
+      const { dateStr, timeStr } = formatDateTime(parsedDate, dateSource);
+      const transactionId =
+        p?.transaction_id && String(p.transaction_id).trim() !== ""
+          ? String(p.transaction_id).trim()
+          : null;
+
+      if (isCaptured) {
+        const origAmt = Number(p.amount ?? tb.package?.price ?? 0);
+        list.push({
+          key: `txn-team-booking-${tb.id}-pay-${p.id}`,
+          isTeamBooking: true,
+          sign: "−",
+          bookingId: tb.id,
+          displayBookingId: `#TB-${tb.id}`,
+          artistName: `${tb.team?.name || "Team"} — ${tb.package?.name || "Package"}`,
+          transactionId,
+          statusKey: "paid",
+          statusLabel: "Paid",
+          amount: origAmt,
+          dateStr,
+          timeStr,
+          parsedDate,
+          booking: tb,
+          payment: p,
+        });
+
+        // Separate positive transaction row(s) for processed refunds (customer receives money back)
+        const processedRefunds = (p.refunds || []).filter((rf) => rf.status === "processed");
+        if (processedRefunds.length > 0) {
+          processedRefunds.forEach((rf) => {
+            const rfDate = parseDate(rf.created_at || dateSource);
+            const rfDt = formatDateTime(rfDate, rf.created_at || dateSource);
+            list.push({
+              key: `txn-team-refund-${tb.id}-${rf.id}`,
+              isTeamBooking: true,
+              isRefundEntry: true,
+              sign: "+",
+              bookingId: tb.id,
+              displayBookingId: `#TB-${tb.id} (Refund)`,
+              artistName: `${tb.team?.name || "Team"} — ${tb.package?.name || "Package"}`,
+              transactionId: rf.razorpay_refund_id || transactionId,
+              statusKey: "refunded",
+              statusLabel: "Refunded",
+              amount: Number(rf.amount),
+              dateStr: rfDt.dateStr,
+              timeStr: rfDt.timeStr,
+              parsedDate: rfDate,
+              booking: tb,
+              payment: p,
+            });
+          });
+        } else if (Number(p.refunded_amount || 0) > 0) {
+          list.push({
+            key: `txn-team-refund-${tb.id}-agg`,
+            isTeamBooking: true,
+            isRefundEntry: true,
+            sign: "+",
+            bookingId: tb.id,
+            displayBookingId: `#TB-${tb.id} (Refund)`,
+            artistName: `${tb.team?.name || "Team"} — ${tb.package?.name || "Package"}`,
+            transactionId: p.razorpay_refund_id || transactionId,
+            statusKey: "refunded",
+            statusLabel: "Refunded",
+            amount: Number(p.refunded_amount),
+            dateStr,
+            timeStr,
+            parsedDate,
+            booking: tb,
+            payment: p,
+          });
+        }
+      } else if (tb.status === "awaiting_payment") {
+        list.push({
+          key: `txn-team-booking-${tb.id}-due`,
+          isTeamBooking: true,
+          sign: "",
+          bookingId: tb.id,
+          displayBookingId: `#TB-${tb.id}`,
+          artistName: `${tb.team?.name || "Team"} — ${tb.package?.name || "Package"}`,
+          transactionId,
+          statusKey: "payment_due",
+          statusLabel: "Payment due",
+          amount: tb.package?.price !== undefined ? Number(tb.package.price) : null,
+          dateStr,
+          timeStr,
+          parsedDate,
+          booking: tb,
+          payment: p,
+        });
+      }
     });
 
     // Capture any standalone payments not matched to existing bookings
@@ -305,6 +436,16 @@ export default function CustomerPaymentHistory({
           item.parsedDate.getFullYear() === currentYear
         ) {
           thisMonthPaid += amt;
+        }
+      } else if (item.statusKey === "refunded") {
+        const amt = Number(item.amount) || 0;
+        totalPaid = Math.max(0, totalPaid - amt);
+        if (
+          item.parsedDate &&
+          item.parsedDate.getMonth() === currentMonth &&
+          item.parsedDate.getFullYear() === currentYear
+        ) {
+          thisMonthPaid = Math.max(0, thisMonthPaid - amt);
         }
       } else if (item.statusKey === "payment_due") {
         const amt = Number(item.amount) || 0;
@@ -652,9 +793,19 @@ export default function CustomerPaymentHistory({
 
                     {/* 4. AMOUNT */}
                     <td className="th-td-amount">
-                      <span className="th-amount-val">
+                      <span
+                        className="th-amount-val"
+                        style={{
+                          color:
+                            item.sign === "+" || item.statusKey === "refunded"
+                              ? "#4ade80"
+                              : item.sign === "−" || item.statusKey === "paid"
+                                ? "#e5e5e5"
+                                : undefined,
+                        }}
+                      >
                         {item.amount !== null
-                          ? formatCurrency(item.amount)
+                          ? `${item.sign || (item.statusKey === "paid" ? "−" : item.statusKey === "refunded" ? "+" : "")}${formatCurrency(item.amount)}`
                           : "—"}
                       </span>
                     </td>
@@ -709,11 +860,15 @@ export default function CustomerPaymentHistory({
                         )}
 
                         {/* Details Button */}
-                        {onViewDetails && (
+                        {(item.isTeamBooking ? onViewTeamDetails : onViewDetails) && (
                           <button
                             type="button"
                             className="th-btn-action th-btn-details"
-                            onClick={() => onViewDetails(item.booking)}
+                            onClick={() =>
+                              item.isTeamBooking
+                                ? onViewTeamDetails(item.booking)
+                                : onViewDetails(item.booking)
+                            }
                           >
                             Details
                           </button>

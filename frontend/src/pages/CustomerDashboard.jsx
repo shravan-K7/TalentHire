@@ -2054,14 +2054,19 @@ function CustomerDashboard({
           {activeTab === "payments" && (
             <CustomerPaymentHistory
               bookings={bookings}
+              teamBookings={customerTeamBookings}
               payments={payments}
-              loading={loading}
+              loading={loading || teamBookingsLoading}
               error={error}
               onOpenReceipt={(item) => handleOpenReceipt(item)}
               onPayNow={(booking) => handlePayNow(booking)}
               onViewDetails={(booking) => {
                 setSelectedBooking(booking);
                 switchTab("booking-detail", booking?.id);
+              }}
+              onViewTeamDetails={(tb) => {
+                setSelectedTeamBooking(tb);
+                switchTab("team-booking-detail", tb?.id);
               }}
               paymentLoadingId={paymentLoadingId}
               showToast={showToast}

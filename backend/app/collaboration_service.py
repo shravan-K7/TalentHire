@@ -942,10 +942,37 @@ def serialize_team_booking(tb, current_user=None, request=None):
         created_at_iso = payment.created_at.isoformat() if payment.created_at else None
 
         if is_customer or is_owner:
+            from decimal import Decimal
+            from django.db.models import Sum
+            from .models import Refund
+            processed_refund_total = (
+                Refund.objects.filter(payment=payment, status=Refund.Status.PROCESSED)
+                .aggregate(total=Sum("amount"))["total"]
+                or Decimal("0.00")
+            )
+            refund_records = list(Refund.objects.filter(payment=payment).order_by("-created_at"))
+            latest_refund = refund_records[0] if refund_records else None
+            net_paid = max(Decimal("0.00"), payment.amount - processed_refund_total)
+            refunds_list = [
+                {
+                    "id": r.id,
+                    "amount": float(r.amount),
+                    "status": r.status,
+                    "razorpay_refund_id": r.razorpay_refund_id or "",
+                    "reason": r.reason,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in refund_records
+            ]
             payment_data = {
                 "id": payment.id,
                 "status": payment.status,
                 "amount": float(payment.amount),
+                "refunded_amount": float(processed_refund_total),
+                "net_paid_amount": float(net_paid),
+                "refund_status": latest_refund.status if latest_refund else None,
+                "razorpay_refund_id": latest_refund.razorpay_refund_id if latest_refund else None,
+                "refunds": refunds_list,
                 "commission_amount": float(payment.commission_amount),
                 "artist_amount": float(payment.artist_amount),
                 "razorpay_order_id": payment.razorpay_order_id,
@@ -1257,6 +1284,10 @@ def serialize_team_booking(tb, current_user=None, request=None):
                 "stage_name": p.artist_stage_name,
                 "category": p.artist_category,
                 "is_owner": p.is_owner,
+                "original_allocated_amount": str(
+                    p.original_allocated_amount if p.original_allocated_amount is not None else p.allocated_amount
+                ),
+                "refunded_adjustment_amount": str(p.refunded_adjustment_amount),
                 "allocated_amount": str(p.allocated_amount),
                 "payout_status": p.payout_status,
                 "payout_status_display": p.get_payout_status_display(),
@@ -1410,6 +1441,7 @@ def allocate_team_booking_payouts(tb, payment):
     - Uses deterministic artist.id ordering for fractional paise distribution.
     - Leaves payout_status at PENDING (independent of customer Payment.Status.SUCCESS).
     """
+    from decimal import Decimal
     from django.db import transaction
     from .models import TeamBookingArtistPayout, Payment
 
@@ -1431,8 +1463,20 @@ def allocate_team_booking_payouts(tb, payment):
                 if isinstance(entry, dict) and entry.get("id") is not None:
                     snapshot_by_id[entry["id"]] = entry
 
-        _, _, _, shares = calculate_team_booking_commission_and_shares(
+        _, net_commission, _, shares = calculate_team_booking_commission_and_shares(
             payment.amount, len(ordered_artists)
+        )
+
+        from .models import TeamBookingFinancialLedger
+        TeamBookingFinancialLedger.objects.get_or_create(
+            idempotency_key=f"comm_credit_pay_{payment.id}",
+            defaults={
+                "entry_type": TeamBookingFinancialLedger.EntryType.COMMISSION_CREDIT,
+                "team_booking": tb,
+                "payment": payment,
+                "amount": net_commission,
+                "description": f"8% platform commission credit for Team Booking #TB-{tb.id}",
+            },
         )
 
         owner_id = tb.team.owner_id if tb.team_id else None
@@ -1449,8 +1493,22 @@ def allocate_team_booking_payouts(tb, payment):
                     "artist_stage_name": stage_name,
                     "artist_category": category_name,
                     "is_owner": bool(owner_id and art.id == owner_id),
+                    "original_allocated_amount": share,
+                    "refunded_adjustment_amount": Decimal("0.00"),
                     "allocated_amount": share,
                     "payout_status": TeamBookingArtistPayout.Status.PENDING,
+                },
+            )
+            TeamBookingFinancialLedger.objects.get_or_create(
+                idempotency_key=f"art_credit_pay_{payment.id}_art_{art.id}",
+                defaults={
+                    "entry_type": TeamBookingFinancialLedger.EntryType.ARTIST_ALLOCATION_CREDIT,
+                    "team_booking": tb,
+                    "payment": payment,
+                    "artist": art,
+                    "payout": payout_obj,
+                    "amount": share,
+                    "description": f"Earnings allocation credit for {stage_name} (#TB-{tb.id})",
                 },
             )
             created_payouts.append(payout_obj)
@@ -1493,16 +1551,62 @@ def reconcile_team_booking_payouts_on_refund(payment):
             .order_by("artist_id")
         )
 
+        latest_refund = (
+            Refund.objects.filter(payment=locked_payment, status=Refund.Status.PROCESSED)
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        from .models import TeamBookingFinancialLedger
+        prev_comm = locked_payment.commission_amount
+
         if retained_amount <= Decimal("0.00"):
             locked_payment.commission_amount = Decimal("0.00")
             locked_payment.artist_amount = Decimal("0.00")
             locked_payment.save(update_fields=["commission_amount", "artist_amount", "updated_at"])
 
+            comm_delta = prev_comm
+            if comm_delta > Decimal("0.00"):
+                TeamBookingFinancialLedger.objects.get_or_create(
+                    idempotency_key=f"comm_rev_pay_{locked_payment.id}_rfnd_{latest_refund.id if latest_refund else 'full'}",
+                    defaults={
+                        "entry_type": TeamBookingFinancialLedger.EntryType.COMMISSION_REVERSAL,
+                        "team_booking_id": locked_payment.team_booking_id,
+                        "payment": locked_payment,
+                        "refund": latest_refund,
+                        "amount": -comm_delta,
+                        "description": f"Platform commission reversal for refunded Team Booking #TB-{locked_payment.team_booking_id}",
+                    },
+                )
+
             for p in payouts:
                 if p.payout_status != TeamBookingArtistPayout.Status.PAID:
+                    orig = p.original_allocated_amount if p.original_allocated_amount is not None else p.allocated_amount
+                    rev_delta = p.allocated_amount
+                    p.original_allocated_amount = orig
+                    p.refunded_adjustment_amount = orig
                     p.allocated_amount = Decimal("0.00")
                     p.payout_status = TeamBookingArtistPayout.Status.CANCELLED
-                    p.save(update_fields=["allocated_amount", "payout_status", "updated_at"])
+                    p.save(update_fields=[
+                        "original_allocated_amount",
+                        "refunded_adjustment_amount",
+                        "allocated_amount",
+                        "payout_status",
+                        "updated_at",
+                    ])
+                    if rev_delta > Decimal("0.00"):
+                        TeamBookingFinancialLedger.objects.get_or_create(
+                            idempotency_key=f"art_rev_pay_{locked_payment.id}_art_{p.artist_id}_rfnd_{latest_refund.id if latest_refund else 'full'}",
+                            defaults={
+                                "entry_type": TeamBookingFinancialLedger.EntryType.ARTIST_ALLOCATION_REVERSAL,
+                                "team_booking_id": locked_payment.team_booking_id,
+                                "payment": locked_payment,
+                                "refund": latest_refund,
+                                "artist_id": p.artist_id,
+                                "payout": p,
+                                "amount": -rev_delta,
+                                "description": f"Allocation reversal for {p.artist_stage_name} (#TB-{locked_payment.team_booking_id})",
+                            },
+                        )
         else:
             _, net_commission, net_artist_pool, shares = calculate_team_booking_commission_and_shares(
                 retained_amount, len(payouts)
@@ -1511,10 +1615,47 @@ def reconcile_team_booking_payouts_on_refund(payment):
             locked_payment.artist_amount = net_artist_pool
             locked_payment.save(update_fields=["commission_amount", "artist_amount", "updated_at"])
 
+            comm_delta = max(Decimal("0.00"), prev_comm - net_commission)
+            if comm_delta > Decimal("0.00"):
+                TeamBookingFinancialLedger.objects.get_or_create(
+                    idempotency_key=f"comm_rev_pay_{locked_payment.id}_rfnd_{latest_refund.id if latest_refund else 'part'}",
+                    defaults={
+                        "entry_type": TeamBookingFinancialLedger.EntryType.COMMISSION_REVERSAL,
+                        "team_booking_id": locked_payment.team_booking_id,
+                        "payment": locked_payment,
+                        "refund": latest_refund,
+                        "amount": -comm_delta,
+                        "description": f"Partial commission reversal for Team Booking #TB-{locked_payment.team_booking_id}",
+                    },
+                )
+
             for p, share in zip(payouts, shares):
                 if p.payout_status != TeamBookingArtistPayout.Status.PAID:
+                    orig = p.original_allocated_amount if p.original_allocated_amount is not None else p.allocated_amount
+                    rev_delta = max(Decimal("0.00"), p.allocated_amount - share)
+                    p.original_allocated_amount = orig
+                    p.refunded_adjustment_amount = max(Decimal("0.00"), orig - share)
                     p.allocated_amount = share
-                    p.save(update_fields=["allocated_amount", "updated_at"])
+                    p.save(update_fields=[
+                        "original_allocated_amount",
+                        "refunded_adjustment_amount",
+                        "allocated_amount",
+                        "updated_at",
+                    ])
+                    if rev_delta > Decimal("0.00"):
+                        TeamBookingFinancialLedger.objects.get_or_create(
+                            idempotency_key=f"art_rev_pay_{locked_payment.id}_art_{p.artist_id}_rfnd_{latest_refund.id if latest_refund else 'part'}",
+                            defaults={
+                                "entry_type": TeamBookingFinancialLedger.EntryType.ARTIST_ALLOCATION_REVERSAL,
+                                "team_booking_id": locked_payment.team_booking_id,
+                                "payment": locked_payment,
+                                "refund": latest_refund,
+                                "artist_id": p.artist_id,
+                                "payout": p,
+                                "amount": -rev_delta,
+                                "description": f"Partial allocation reversal for {p.artist_stage_name} (#TB-{locked_payment.team_booking_id})",
+                            },
+                        )
 
 
 
