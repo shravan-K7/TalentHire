@@ -15,7 +15,7 @@ from app.models import (
     District,
     State,
 )
-from app.collaboration_service import (
+from app.services.collaboration_service import (
     calculate_shared_service_districts,
     extract_active_artist_ids,
     find_collaboration_recommendations,

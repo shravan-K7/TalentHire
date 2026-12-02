@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { getCsrfToken, fetchArtistCategories } from "../js/auth";
-import ArtistLocationCoverageFields from "./artist/ArtistLocationCoverageFields";
-import "../css/ArtistRegistration.css";
+import { getCsrfToken, fetchArtistCategories } from "../../services/authService";
+import ArtistLocationCoverageFields from "./ArtistLocationCoverageFields";
+import "../../css/ArtistRegistration.css";
 
 const performanceOptions = [
   "Solo performance",

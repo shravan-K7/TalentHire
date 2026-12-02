@@ -1,4 +1,4 @@
-import BookingCalendarPicker from '../BookingCalendarPicker';
+import BookingCalendarPicker from '../artist/BookingCalendarPicker';
 
 const EVENT_TYPE_OPTIONS = [
   'Corporate Event',

@@ -1057,8 +1057,8 @@ def admin_team_cancellation_respond_view(request, booking_id):
     """
     from app.models import TeamBooking, TeamBookingCancellation
     from app.views import _execute_approved_team_cancellation, send_notification_once
-    from app.cancellation_policy import calculate_cancellation_refund
-    from app.collaboration_service import serialize_team_booking
+    from app.services.cancellation_policy import calculate_cancellation_refund
+    from app.services.collaboration_service import serialize_team_booking
 
     tb = TeamBooking.objects.filter(id=booking_id).select_related("team", "team__owner", "customer").first()
     if not tb:

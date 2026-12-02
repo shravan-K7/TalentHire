@@ -5,10 +5,10 @@ import Register from "./pages/Register";
 import Home from "./pages/Home";
 import ArtistsList from "./pages/ArtistsList";
 import ArtistDetails from "./pages/ArtistDetails";
-import Navbar from "./components/Navbar";
-import { getCurrentUser, logoutUser } from "./js/auth";
-import Chatbot from "./components/Chatbot";
-import ArtistRegistration from "./components/ArtistRegistration";
+import Navbar from "./components/common/Navbar";
+import { getCurrentUser, logoutUser } from "./services/authService";
+import Chatbot from "./components/common/Chatbot";
+import ArtistRegistration from "./components/artist/ArtistRegistration";
 import CustomerDashboard from "./pages/CustomerDashboard";
 import ArtistDashboard from "./pages/ArtistDashboard";
 import BookingPage from "./pages/BookingPage";
@@ -16,7 +16,7 @@ import TeamBookingPage from "./pages/TeamBookingPage";
 import AdminDashboard from "./pages/AdminDashboard";
 import AboutUs from "./pages/AboutUs";
 import TeamDetails from "./pages/TeamDetails";
-import LogoutModal from "./components/LogoutModal";
+import LogoutModal from "./components/common/LogoutModal";
 
 function LoadingScreen({ message = "Loading..." }) {
   return (

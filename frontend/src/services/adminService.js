@@ -3,7 +3,7 @@
  * Connects directly to Django /api/admin/ endpoints.
  */
 
-import { getCsrfToken } from '../js/auth';
+import { getCsrfToken } from '../services/authService';
 
 const BASE_URL = '/api/admin';
 

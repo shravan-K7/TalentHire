@@ -28,7 +28,7 @@ from google.auth.transport import requests
 from google.oauth2 import id_token
 
 from .forms import LoginForm, ArtistProfileForm
-from .cancellation_policy import calculate_cancellation_refund
+from .services.cancellation_policy import calculate_cancellation_refund
 from .models import (
     ArtistProfile,
     ArtistServiceDistrict,
@@ -4478,7 +4478,7 @@ def artist_dashboard_view(request):
             and tp.payment_id
             and tp.payment.amount > Decimal("0.00")
         ):
-            from .collaboration_service import calculate_team_booking_commission_and_shares
+            from .services.collaboration_service import calculate_team_booking_commission_and_shares
             all_payouts = list(
                 TeamBookingArtistPayout.objects.filter(team_booking_id=tp.team_booking_id).order_by("artist_id")
             )
@@ -4628,7 +4628,7 @@ def artist_dashboard_view(request):
     # Team booking requests where artist is team owner or participating member
     from django.db.models import Q
     from .models import TeamBooking
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
     tb_requests_qs = (
         TeamBooking.objects.filter(Q(team__owner=artist) | Q(participating_members=artist))
         .select_related("team", "team__owner", "package", "customer", "district")
@@ -5799,7 +5799,7 @@ def update_payment_refund_status(payment):
         payment.status = new_status
         payment.save(update_fields=["status", "updated_at"])
     if new_status in (Payment.Status.REFUNDED, Payment.Status.PARTIALLY_REFUNDED) and payment.team_booking_id:
-        from .collaboration_service import reconcile_team_booking_payouts_on_refund
+        from .services.collaboration_service import reconcile_team_booking_payouts_on_refund
         reconcile_team_booking_payouts_on_refund(payment)
     return payment.status
 
@@ -7803,7 +7803,7 @@ def artist_collaboration_recommendations_view(request):
     except (ValueError, TypeError):
         page_size = 20
 
-    from .collaboration_service import find_collaboration_recommendations
+    from .services.collaboration_service import find_collaboration_recommendations
 
     try:
         results = find_collaboration_recommendations(
@@ -7887,7 +7887,7 @@ def artist_collaboration_shared_coverage_view(request):
             status=400,
         )
 
-    from .collaboration_service import (
+    from .services.collaboration_service import (
         calculate_shared_service_districts,
         serialize_district_data,
     )
@@ -7938,7 +7938,7 @@ def artist_teams_view(request):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember, Notification
-    from .collaboration_service import (
+    from .services.collaboration_service import (
         serialize_team_summary,
         serialize_team_detail,
         is_artist_eligible_for_collaboration,
@@ -8034,7 +8034,7 @@ def artist_team_detail_view(request, team_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember
-    from .collaboration_service import serialize_team_detail
+    from .services.collaboration_service import serialize_team_detail
 
     team = (
         CollaborationTeam.objects.filter(id=team_id, is_active=True)
@@ -8199,7 +8199,7 @@ def artist_team_invite_view(request, team_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember, Notification
-    from .collaboration_service import is_artist_eligible_for_collaboration
+    from .services.collaboration_service import is_artist_eligible_for_collaboration
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -8375,7 +8375,7 @@ def artist_received_invitations_view(request):
         )
 
     from .models import CollaborationTeamMember
-    from .collaboration_service import (
+    from .services.collaboration_service import (
         calculate_team_shared_service_districts,
         serialize_district_data,
     )
@@ -8762,7 +8762,7 @@ def artist_team_coverage_view(request, team_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember
-    from .collaboration_service import (
+    from .services.collaboration_service import (
         calculate_team_shared_service_districts,
         serialize_district_data,
     )
@@ -8821,7 +8821,7 @@ def artist_team_profile_update_view(request, team_id):
         )
 
     from .models import CollaborationTeam, Category
-    from .collaboration_service import serialize_team_detail
+    from .services.collaboration_service import serialize_team_detail
     from PIL import Image
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
@@ -8942,7 +8942,7 @@ def artist_team_portfolio_list_create_view(request, team_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember, CollaborationTeamPortfolio
-    from .collaboration_service import serialize_team_portfolio_item
+    from .services.collaboration_service import serialize_team_portfolio_item
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -9123,7 +9123,7 @@ def artist_team_portfolio_item_view(request, team_id, item_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember, CollaborationTeamPortfolio
-    from .collaboration_service import serialize_team_portfolio_item
+    from .services.collaboration_service import serialize_team_portfolio_item
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -9262,7 +9262,7 @@ def public_team_detail_view(request, team_id):
     Checks team active status, visibility, and collaboration eligibility.
     """
     from .models import CollaborationTeam, CollaborationTeamMember
-    from .collaboration_service import (
+    from .services.collaboration_service import (
         serialize_team_public_profile,
         calculate_team_shared_service_districts,
     )
@@ -9326,7 +9326,7 @@ def public_teams_list_view(request):
     - Zero private member data leakage (no emails, phone numbers, customer/artist user IDs, pending invites).
     """
     from .models import CollaborationTeam, CollaborationTeamMember, Category
-    from .collaboration_service import (
+    from .services.collaboration_service import (
         calculate_team_shared_service_districts,
         serialize_district_data,
         serialize_team_card,
@@ -9479,7 +9479,7 @@ def artist_team_packages_view(request, team_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember, CollaborationPackage, Category, ArtistProfile
-    from .collaboration_service import serialize_team_package
+    from .services.collaboration_service import serialize_team_package
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -9658,7 +9658,7 @@ def artist_team_package_detail_view(request, team_id, package_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember, CollaborationPackage, Category, ArtistProfile
-    from .collaboration_service import serialize_team_package
+    from .services.collaboration_service import serialize_team_package
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -10019,7 +10019,7 @@ def _verify_team_booking_payment(payment, payment_id, order_id, signature, reque
                 tb_locked.status = TeamBooking.Status.CONFIRMED
                 tb_locked.save(update_fields=["status", "updated_at"])
 
-                from .collaboration_service import allocate_team_booking_payouts
+                from .services.collaboration_service import allocate_team_booking_payouts
                 allocate_team_booking_payouts(tb_locked, locked_payment)
 
                 # Dispatches notifications to Customer, Team Owner, and All Participating Artists
@@ -10131,7 +10131,7 @@ def _handle_team_booking_webhook(pay_info, payment_entity, event_id):
                 tb_locked.status = TeamBooking.Status.CONFIRMED
                 tb_locked.save(update_fields=["status", "updated_at"])
 
-                from .collaboration_service import allocate_team_booking_payouts
+                from .services.collaboration_service import allocate_team_booking_payouts
                 allocate_team_booking_payouts(tb_locked, payment)
 
                 send_notification_once(
@@ -10182,7 +10182,7 @@ def customer_create_team_booking_view(request, team_id, package_id):
         return JsonResponse({"error": "Staff/Admin accounts cannot create customer bookings."}, status=403)
 
     from .models import CollaborationTeam, CollaborationPackage, TeamBooking, District, Notification
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).select_related("owner", "owner__user").first()
     if not team:
@@ -10255,7 +10255,7 @@ def customer_create_team_booking_view(request, team_id, package_id):
         district = District.objects.select_related("state").filter(id=district_id).first()
         if not district:
             return JsonResponse({"error": "Selected district does not exist."}, status=400)
-        from .collaboration_service import calculate_shared_service_districts
+        from .services.collaboration_service import calculate_shared_service_districts
         shared_districts_qs = calculate_shared_service_districts(participating_members, only_eligible=True)
         if shared_districts_qs.exists() and not shared_districts_qs.filter(id=district.id).exists():
             return JsonResponse(
@@ -10400,7 +10400,7 @@ def customer_team_bookings_list_view(request):
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     from .models import TeamBooking
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     check_and_expire_team_reservations(customer=request.user)
 
@@ -10435,7 +10435,7 @@ def customer_team_booking_detail_view(request, booking_id):
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     from .models import TeamBooking
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     check_and_expire_team_reservations()
 
@@ -10629,7 +10629,7 @@ def customer_team_booking_cancel_view(request, booking_id):
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     from .models import TeamBooking, TeamBookingCancellation, Notification
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     tb = (
         TeamBooking.objects.filter(id=booking_id, customer=request.user)
@@ -10770,7 +10770,7 @@ def artist_team_booking_cancel_respond_view(request, team_id, booking_id):
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     from .models import CollaborationTeam, TeamBooking, TeamBookingCancellation, Notification
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     artist = getattr(request.user, "artist_profile", None)
     if not artist:
@@ -10851,7 +10851,7 @@ def artist_team_booking_cancel_view(request, team_id, booking_id):
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     from .models import CollaborationTeam, TeamBooking, TeamBookingCancellation
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     artist = getattr(request.user, "artist_profile", None)
     if not artist:
@@ -10953,7 +10953,7 @@ def team_booking_refund_retry_view(request, booking_id):
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     from .models import TeamBooking, TeamBookingCancellation, Refund
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     tb = TeamBooking.objects.filter(id=booking_id).select_related("team", "team__owner", "customer").first()
     if not tb:
@@ -11017,7 +11017,7 @@ def artist_team_bookings_list_view(request, team_id):
         return JsonResponse({"error": "Only artists can access team bookings."}, status=403)
 
     from .models import CollaborationTeam, CollaborationTeamMember, TeamBooking
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -11069,7 +11069,7 @@ def artist_team_booking_detail_view(request, team_id, booking_id):
         return JsonResponse({"error": "Only artists can access team booking details."}, status=403)
 
     from .models import CollaborationTeam, CollaborationTeamMember, TeamBooking
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -11126,7 +11126,7 @@ def artist_team_booking_respond_view(request, team_id, booking_id):
         return JsonResponse({"error": "Only artists can respond to team bookings."}, status=403)
 
     from .models import CollaborationTeam, TeamBooking, TeamBookingMemberConfirmation, Payment, Notification
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -11319,7 +11319,7 @@ def artist_member_confirmations_list_view(request):
         return JsonResponse({"error": "Only artists can access member confirmations."}, status=403)
 
     from .models import TeamBookingMemberConfirmation, TeamBooking
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     check_and_expire_team_reservations(artist=artist)
 
@@ -11368,7 +11368,7 @@ def artist_member_confirmation_respond_view(request, confirmation_id):
         return JsonResponse({"error": "Only artists can respond to member confirmations."}, status=403)
 
     from .models import TeamBookingMemberConfirmation, TeamBooking, Payment, Notification
-    from .collaboration_service import serialize_team_booking
+    from .services.collaboration_service import serialize_team_booking
 
     conf = (
         TeamBookingMemberConfirmation.objects.filter(id=confirmation_id)

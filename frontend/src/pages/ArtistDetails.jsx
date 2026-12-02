@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
-import Navbar from '../components/Navbar';
-import Footer from '../components/Footer';
-import { fetchArtistDetail, toggleFavoriteArtist } from '../js/auth';
+import Navbar from '../components/common/Navbar';
+import Footer from '../components/common/Footer';
+import { fetchArtistDetail, toggleFavoriteArtist } from '../services/authService';
 import '../css/Artists.css';
 import '../css/ArtistDetails.css';
 

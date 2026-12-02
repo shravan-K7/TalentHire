@@ -11,9 +11,9 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import Navbar from '../components/Navbar';
-import Footer from '../components/Footer';
-import { fetchArtists, fetchArtistCategoriesSummary, fetchPublicTeams } from '../js/auth';
+import Navbar from '../components/common/Navbar';
+import Footer from '../components/common/Footer';
+import { fetchArtists, fetchArtistCategoriesSummary, fetchPublicTeams } from '../services/authService';
 import { fetchIndianStates, fetchDistrictsByState } from '../services/locationService';
 import '../css/Artists.css';
 

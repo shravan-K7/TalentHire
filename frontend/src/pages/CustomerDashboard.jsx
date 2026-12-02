@@ -4,9 +4,9 @@ import {
   Loader2,
   Users,
 } from "lucide-react";
-import Navbar from "../components/Navbar";
-import Footer from "../components/Footer";
-import BookingCalendarPicker from "../components/BookingCalendarPicker";
+import Navbar from "../components/common/Navbar";
+import Footer from "../components/common/Footer";
+import BookingCalendarPicker from "../components/artist/BookingCalendarPicker";
 import CustomerBookingsDashboard from "../components/booking/CustomerBookingsDashboard";
 import CustomerBookingDetail from "../components/booking/CustomerBookingDetail";
 import CustomerTeamBookingDetail from "../components/booking/CustomerTeamBookingDetail";
@@ -34,7 +34,7 @@ import {
   fetchCustomerTeamBookings,
   cancelCustomerTeamBooking,
   createRazorpayOrderTeamBooking,
-} from "../js/auth";
+} from "../services/authService";
 import "../css/CustomerDashboard.css";
 
 const ARTIST_PERF_OPTIONS = [

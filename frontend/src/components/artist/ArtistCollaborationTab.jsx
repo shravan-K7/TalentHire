@@ -63,7 +63,7 @@ import {
   createTeamPackage,
   updateTeamPackage,
   deleteTeamPackage,
-} from "../../js/auth";
+} from "../../services/authService";
 import ArtistTeamBookingDetail from "./ArtistTeamBookingDetail";
 import "../../css/ArtistCollaboration.css";
 

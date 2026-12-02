@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { getCsrfToken } from "../js/auth";
-import "../css/Chatbot.css";
+import { getCsrfToken } from "../../services/authService";
+import "../../css/Chatbot.css";
 
 async function readJsonResponse(response) {
   const text = await response.text();

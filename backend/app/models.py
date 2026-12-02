@@ -1045,7 +1045,7 @@ class CollaborationTeam(models.Model):
             return False, "This collaboration team is closed or inactive."
 
         # Check owner eligibility
-        from .collaboration_service import is_artist_eligible_for_collaboration
+        from .services.collaboration_service import is_artist_eligible_for_collaboration
         if not is_artist_eligible_for_collaboration(self.owner):
             return False, f"Team owner '{self.owner.stage_name}' is currently inactive or pending verification."
 

@@ -3,7 +3,7 @@ import gsap from "gsap";
 import { Users } from "lucide-react";
 import PaymentCountdown from "./PaymentCountdown";
 import EventCountdown from "./EventCountdown";
-import { checkBookingExpiry } from "../../js/auth";
+import { checkBookingExpiry } from "../../services/authService";
 import "../../css/MyBookingsDashboard.css";
 
 // Dynamic dark palette for artist initials fallback (deterministic hash by artist name/ID)

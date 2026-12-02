@@ -4,7 +4,7 @@ from collections import defaultdict
 from django.db import models
 from django.utils import timezone
 
-from .models import ArtistProfile, ArtistServiceDistrict, CollaborationTeamPortfolio, District, State
+from ..models import ArtistProfile, ArtistServiceDistrict, CollaborationTeamPortfolio, District, State
 
 
 def is_artist_eligible_for_collaboration(artist):
@@ -222,7 +222,7 @@ def find_collaboration_recommendations(
     - Duplicates are avoided.
     - Returns serialized collaborators with shared districts metadata.
     """
-    from .views import get_occupied_artist_ids_for_date
+    from ..views import get_occupied_artist_ids_for_date
 
     # 1. Fetch requesting artist's service districts
     my_district_ids = set(
@@ -364,7 +364,7 @@ def find_collaboration_recommendations(
     paged_artists = candidate_artists[start:end]
     has_more = end < total_count
 
-    from .views import serialize_artist_summary
+    from ..views import serialize_artist_summary
 
     serialized_collaborators = []
     for artist in paged_artists:
@@ -559,7 +559,7 @@ def serialize_team_portfolio_item(item, request=None):
     Serializes a CollaborationTeamPortfolio item into a JSON-friendly dict.
     Supports Photos, uploaded Videos, and YouTube embeds with thumbnails.
     """
-    from .views import extract_youtube_id
+    from ..views import extract_youtube_id
 
     media_url = ""
     if item.media_file:
@@ -669,7 +669,7 @@ def serialize_team_public_profile(team, request=None):
     cov = serialize_district_data(districts_qs)
 
     # 4. Active performance packages ONLY (Phase 5B)
-    from .models import CollaborationPackage
+    from ..models import CollaborationPackage
     packages_qs = (
         CollaborationPackage.objects.filter(team=team, is_active=True)
         .prefetch_related("participating_members__category")
@@ -778,7 +778,7 @@ def serialize_team_card(team, request=None, precalculated_coverage=None):
         coverage_data = serialize_district_data(districts_qs)
 
     # Public portfolio preview items (up to 4)
-    from .models import CollaborationTeamPortfolio
+    from ..models import CollaborationTeamPortfolio
     portfolio_qs = CollaborationTeamPortfolio.objects.filter(
         team=team, is_public=True
     ).order_by("display_order", "-uploaded_at")[:4]
@@ -944,7 +944,7 @@ def serialize_team_booking(tb, current_user=None, request=None):
         if is_customer or is_owner:
             from decimal import Decimal
             from django.db.models import Sum
-            from .models import Refund
+            from ..models import Refund
             processed_refund_total = (
                 Refund.objects.filter(payment=payment, status=Refund.Status.PROCESSED)
                 .aggregate(total=Sum("amount"))["total"]
@@ -1056,7 +1056,7 @@ def serialize_team_booking(tb, current_user=None, request=None):
     can_cancel = bool(is_customer and tb.status in [tb.Status.PENDING_OWNER_REVIEW, tb.Status.PENDING_MEMBER_CONFIRMATIONS, tb.Status.AWAITING_PAYMENT])
 
     # Cancellation & refund audit history
-    from .models import TeamBookingCancellation, Refund
+    from ..models import TeamBookingCancellation, Refund
     cancellations_qs = tb.cancellations.select_related(
         "requested_by_user", "reviewed_by_user", "refund"
     ).order_by("-created_at")
@@ -1443,7 +1443,7 @@ def allocate_team_booking_payouts(tb, payment):
     """
     from decimal import Decimal
     from django.db import transaction
-    from .models import TeamBookingArtistPayout, Payment
+    from ..models import TeamBookingArtistPayout, Payment
 
     if not payment or payment.status != Payment.Status.SUCCESS:
         return []
@@ -1467,7 +1467,7 @@ def allocate_team_booking_payouts(tb, payment):
             payment.amount, len(ordered_artists)
         )
 
-        from .models import TeamBookingFinancialLedger
+        from ..models import TeamBookingFinancialLedger
         TeamBookingFinancialLedger.objects.get_or_create(
             idempotency_key=f"comm_credit_pay_{payment.id}",
             defaults={
@@ -1529,7 +1529,7 @@ def reconcile_team_booking_payouts_on_refund(payment):
     from decimal import Decimal
     from django.db import transaction
     from django.db.models import Sum
-    from .models import Payment, Refund, TeamBookingArtistPayout
+    from ..models import Payment, Refund, TeamBookingArtistPayout
 
     if not payment or not payment.team_booking_id:
         return
@@ -1556,7 +1556,7 @@ def reconcile_team_booking_payouts_on_refund(payment):
             .order_by("-created_at", "-id")
             .first()
         )
-        from .models import TeamBookingFinancialLedger
+        from ..models import TeamBookingFinancialLedger
         prev_comm = locked_payment.commission_amount
 
         if retained_amount <= Decimal("0.00"):

@@ -28,7 +28,7 @@ import {
   cancelArtistTeamBooking,
   respondToTeamBookingCancellation,
   retryTeamBookingRefund,
-} from "../../js/auth";
+} from "../../services/authService";
 
 function formatDateTime(isoString) {
   if (!isoString) return null;

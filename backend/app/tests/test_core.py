@@ -1289,7 +1289,8 @@ class ArtistPublicAvailabilityTests(TestCase):
         forbidden_keys = ["customer", "email", "phone", "razorpay_order_id", "transaction_id", "message", "price"]
         for key in forbidden_keys:
             self.assertNotIn(key, data)
-        self.assertEqual(set(data.keys()), {"artist_id", "month", "unavailable_dates"})
+        self.assertEqual(set(data.keys()), {"artist_id", "month", "unavailable_dates", "customer_bookings"})
+        self.assertEqual(data["customer_bookings"], [])
 
     def test_public_availability_rejects_post(self):
         res = self.client.post(f"/api/artists/{self.artist.id}/availability/?month=2027-01")
@@ -3800,7 +3801,7 @@ class Phase6BookingCancellationAndReschedulingTests(TestCase):
         from django.utils import timezone
         from unittest.mock import MagicMock
         from app.models import Booking, Payment
-        from app.cancellation_policy import calculate_cancellation_refund
+        from app.services.cancellation_policy import calculate_cancellation_refund
 
         mock_instance = MagicMock()
         mock_client_cls.return_value = mock_instance
@@ -4487,13 +4488,16 @@ class BookingDateTimeTimezoneRegressionTests(TestCase):
         from zoneinfo import ZoneInfo
         from django.utils import timezone
 
+        kolkata_tz = ZoneInfo("Asia/Kolkata")
+        future_local_date = (timezone.localtime(timezone.now(), timezone=kolkata_tz) + datetime.timedelta(days=30)).date()
+
         self.client.force_login(self.customer)
         res = self.client.post(
             "/api/bookings/",
             data=json.dumps({
                 "artist_id": self.artist.id,
                 "event_type": "College Event",
-                "event_date": "2026-11-30",
+                "event_date": future_local_date.strftime("%Y-%m-%d"),
                 "event_time": "19:00",
                 "event_location": "Science City Auditorium, Kolkata",
                 "performance_duration": "2 hours",
@@ -4509,15 +4513,17 @@ class BookingDateTimeTimezoneRegressionTests(TestCase):
         booking = Booking.objects.get(id=booking_id)
         # Verify UTC stored timestamp
         utc_dt = booking.event_date.astimezone(datetime.timezone.utc)
-        expected_utc = datetime.datetime(2026, 11, 30, 13, 30, tzinfo=datetime.timezone.utc)
+        expected_local = datetime.datetime(
+            future_local_date.year, future_local_date.month, future_local_date.day, 19, 0, tzinfo=kolkata_tz
+        )
+        expected_utc = expected_local.astimezone(datetime.timezone.utc)
         self.assertEqual(utc_dt, expected_utc)
 
         # Verify Asia/Kolkata local time
-        kolkata_tz = ZoneInfo("Asia/Kolkata")
         local_dt = timezone.localtime(booking.event_date, timezone=kolkata_tz)
-        self.assertEqual(local_dt.year, 2026)
-        self.assertEqual(local_dt.month, 11)
-        self.assertEqual(local_dt.day, 30)
+        self.assertEqual(local_dt.year, future_local_date.year)
+        self.assertEqual(local_dt.month, future_local_date.month)
+        self.assertEqual(local_dt.day, future_local_date.day)
         self.assertEqual(local_dt.hour, 19)
         self.assertEqual(local_dt.minute, 0)
         self.assertEqual(local_dt.strftime("%I:%M %p"), "07:00 PM")
@@ -8014,12 +8020,12 @@ class CustomerWhatsAppContactAndNotificationTests(TestCase):
             razorpay_order_id="order_dash_1",
         )
 
-        # 2. Pending Unpaid
+        # 2. Pending Unpaid (distinct future date to respect unique_active_customer_artist_booking_per_day)
         pending_booking = Booking.objects.create(
             customer=self.customer,
             artist=self.artist_profile,
             event_type="Pending Event",
-            event_date=event_time,
+            event_date=event_time + datetime.timedelta(days=5),
             event_location="Kozhikode",
             status=Booking.Status.PENDING,
             agreed_price=Decimal("20000.00"),

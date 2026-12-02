@@ -28,7 +28,7 @@ from app.models import (
 
 User = get_user_model()
 from app.views import is_artist_date_occupied
-from app.collaboration_service import serialize_team_booking, allocate_team_booking_payouts
+from app.services.collaboration_service import serialize_team_booking, allocate_team_booking_payouts
 from app.models import TeamBookingArtistPayout
 
 
@@ -1278,7 +1278,7 @@ class TeamBookingTests(TestCase):
         8. Confirmation statuses update correctly after owner approval.
         9. Customer booking details API returns participating_members and confirmation statuses.
         """
-        from app.collaboration_service import serialize_team_booking
+        from app.services.collaboration_service import serialize_team_booking
 
         # Step 1: Customer creates team booking
         self.client.force_login(self.u_customer)
@@ -1594,7 +1594,7 @@ class TeamBookingTests(TestCase):
         Verify exact Decimal & integer-paise calculation for ₹9,999, ₹10,000, and ₹15,000
         across 1, 2, 3, and 4 participating artists.
         """
-        from app.collaboration_service import calculate_team_booking_commission_and_shares
+        from app.services.collaboration_service import calculate_team_booking_commission_and_shares
 
         amounts = [Decimal("9999.00"), Decimal("10000.00"), Decimal("15000.00")]
         for amt in amounts:
@@ -1625,7 +1625,7 @@ class TeamBookingTests(TestCase):
         - Later team/package changes do not affect existing payout snapshots.
         """
         from app.models import TeamBookingArtistPayout
-        from app.collaboration_service import serialize_team_booking, allocate_team_booking_payouts
+        from app.services.collaboration_service import serialize_team_booking, allocate_team_booking_payouts
 
         mock_client = MagicMock()
         mock_razorpay_cls.return_value = mock_client
@@ -1944,7 +1944,7 @@ class TeamBookingTests(TestCase):
         - Customer < 3 days: 0% refund, 100% retained (8% platform / 92% artist pool)
         - Owner / Admin cancellation: 100% refund regardless of lead time
         """
-        from app.cancellation_policy import calculate_cancellation_refund
+        from app.services.cancellation_policy import calculate_cancellation_refund
 
         now = timezone.now()
         tb = TeamBooking.objects.create(
@@ -2449,7 +2449,7 @@ class TeamBookingTests(TestCase):
         4. Admin reconciliation endpoint returns both ledger entries and booking-wise reconciliation.
         """
         from app.models import TeamBookingFinancialLedger
-        from app.collaboration_service import reconcile_team_booking_payouts_on_refund
+        from app.services.collaboration_service import reconcile_team_booking_payouts_on_refund
 
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client

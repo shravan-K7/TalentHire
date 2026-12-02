@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import '../css/BookingPage.css';
+import '../../css/BookingPage.css';
 
 // Time slot configuration matching the requested design
 const TIME_SLOT_SECTIONS = [

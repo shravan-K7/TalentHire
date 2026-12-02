@@ -5,7 +5,7 @@ import {
   createArtistSupportTicket,
   fetchArtistSupportTicketDetail,
   replyArtistSupportTicket,
-} from "../../js/auth";
+} from "../../services/authService";
 import "../../css/SupportSystem.css";
 
 const REQUEST_CATEGORIES = [

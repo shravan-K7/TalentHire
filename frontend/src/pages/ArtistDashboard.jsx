@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import gsap from "gsap";
-import Navbar from "../components/Navbar";
-import Footer from "../components/Footer";
+import Navbar from "../components/common/Navbar";
+import Footer from "../components/common/Footer";
 import ArtistSupportTab from "../components/artist/ArtistSupportTab";
 import ArtistCollaborationTab from "../components/artist/ArtistCollaborationTab";
 import ArtistLocationCoverageFields from "../components/artist/ArtistLocationCoverageFields";
@@ -24,7 +24,7 @@ import {
   respondArtistReschedulingRequest,
   submitSupportInquiry,
   fetchArtistTeamBookingDetail,
-} from "../js/auth";
+} from "../services/authService";
 import ArtistTeamBookingDetail from "../components/artist/ArtistTeamBookingDetail";
 import {
   LayoutDashboard,
@@ -61,7 +61,7 @@ import {
   Video as VideoIcon,
   UploadCloud,
 } from "lucide-react";
-import { extractVideoMetadataAndThumbnail } from "../js/videoUtils";
+import { extractVideoMetadataAndThumbnail } from "../utils/videoUtils";
 import "../css/CustomerDashboard.css";
 import "../css/ArtistDashboard.css";
 import EventCountdown from "../components/booking/EventCountdown";

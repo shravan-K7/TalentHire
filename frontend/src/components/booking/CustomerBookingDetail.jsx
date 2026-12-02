@@ -5,7 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import { MAP_TILE_URL, MAP_ATTRIBUTION, MAP_MAX_ZOOM, DEFAULT_MAP_CENTER } from '../../config/mapConfig';
 import PaymentCountdown from './PaymentCountdown';
 import EventCountdown from './EventCountdown';
-import { checkBookingExpiry } from '../../js/auth';
+import { checkBookingExpiry } from '../../services/authService';
 import './CustomerBookingDetail.css';
 
 // Custom CSS map pin for Leaflet

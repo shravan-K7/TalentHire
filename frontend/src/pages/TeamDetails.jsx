@@ -17,7 +17,7 @@ import {
   CheckCircle2,
   Calendar,
 } from "lucide-react";
-import { fetchPublicTeamDetail } from "../js/auth";
+import { fetchPublicTeamDetail } from "../services/authService";
 import "../css/ArtistDetails.css";
 import "../css/ArtistCollaboration.css";
 

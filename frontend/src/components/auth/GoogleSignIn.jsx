@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { googleLogin } from '../js/auth';
+import { googleLogin } from '../../services/authService';
 
 function GoogleSignIn({ onLogin, onError, role }) {
   const buttonRef = useRef(null);

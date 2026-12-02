@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
-import { loginUser } from '../js/auth';
-import Navbar from '../components/Navbar';
-import GoogleSignIn from '../components/GoogleSignIn';
+import { loginUser } from '../services/authService';
+import Navbar from '../components/common/Navbar';
+import GoogleSignIn from '../components/auth/GoogleSignIn';
 import '../css/Login.css';
 
 function Login({ onLogin, navigate, currentPath }) {

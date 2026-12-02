@@ -4,7 +4,7 @@
  * Photon Reverse Geocoding, and safe backend Google Maps link resolver.
  */
 
-import { getCsrfToken } from '../js/auth';
+import { getCsrfToken } from '../services/authService';
 
 /**
  * Autocompletes Indian locations (areas, villages, towns, cities, districts, streets)

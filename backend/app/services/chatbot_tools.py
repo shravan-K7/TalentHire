@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from django.db.models import Avg, Count, Q
 from django.utils import timezone
 
-from app.cancellation_policy import PLATFORM_COMMISSION_PERCENT, calculate_cancellation_refund
+from app.services.cancellation_policy import PLATFORM_COMMISSION_PERCENT, calculate_cancellation_refund
 from app.models import (
     ArtistAvailability,
     ArtistProfile,

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import '../css/LogoutModal.css';
+import '../../css/LogoutModal.css';
 
 function LogoutModal({ isOpen, onConfirm, onCancel, loading = false }) {
   const cancelBtnRef = useRef(null);

@@ -20,7 +20,7 @@ import PaymentCountdown from "./PaymentCountdown";
 import {
   fetchCustomerTeamBookingCancelPreview,
   retryTeamBookingRefund,
-} from "../../js/auth";
+} from "../../services/authService";
 import "./CustomerBookingDetail.css";
 
 export default function CustomerTeamBookingDetail({

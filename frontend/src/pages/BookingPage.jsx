@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import Navbar from '../components/Navbar';
-import Footer from '../components/Footer';
+import Navbar from '../components/common/Navbar';
+import Footer from '../components/common/Footer';
 import EventDetails from '../components/booking/EventDetails';
 import EventLocation from '../components/booking/EventLocation';
 import PerformanceRequirements from '../components/booking/PerformanceRequirements';
@@ -10,7 +10,7 @@ import {
   fetchArtistDetail,
   createBooking,
   fetchPublicArtistAvailability,
-} from '../js/auth';
+} from '../services/authService';
 import '../css/BookingPage.css';
 
 const DEFAULT_ARTIST = {

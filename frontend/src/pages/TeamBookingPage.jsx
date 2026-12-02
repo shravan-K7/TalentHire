@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import Navbar from '../components/Navbar';
-import Footer from '../components/Footer';
-import BookingCalendarPicker from '../components/BookingCalendarPicker';
+import Navbar from '../components/common/Navbar';
+import Footer from '../components/common/Footer';
+import BookingCalendarPicker from '../components/artist/BookingCalendarPicker';
 import GoogleMapsLink from '../components/booking/GoogleMapsLink';
 import LocationPreview from '../components/booking/LocationPreview';
 import LocationMapPicker from '../components/booking/LocationMapPicker';
@@ -10,7 +10,7 @@ import {
   fetchPublicTeamDetail,
   fetchTeamPackageAvailability,
   createTeamBooking,
-} from '../js/auth';
+} from '../services/authService';
 import '../css/BookingPage.css';
 
 const EVENT_TYPE_OPTIONS = [

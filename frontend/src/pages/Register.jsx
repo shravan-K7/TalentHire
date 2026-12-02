@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
-import { registerUser, checkUsernameAvailability } from '../js/auth';
-import Navbar from '../components/Navbar';
-import GoogleSignIn from '../components/GoogleSignIn';
+import { registerUser, checkUsernameAvailability } from '../services/authService';
+import Navbar from '../components/common/Navbar';
+import GoogleSignIn from '../components/auth/GoogleSignIn';
 import '../css/Login.css';
 
 function Register({ onLogin, navigate, currentPath }) {

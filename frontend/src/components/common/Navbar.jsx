@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import '../css/Navbar.css';
+import '../../css/Navbar.css';
 
 function Navbar({ user, onLogout, currentPath = '/', navigate }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
