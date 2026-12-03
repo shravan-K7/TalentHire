@@ -1,0 +1,28 @@
+{% extends "emails/base_email.html" %}
+{% block title %}Welcome to TalentHire{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 16px; font-size:22px; font-weight:700; color:#ffffff;">
+  Welcome to TalentHire, {{ display_name }}!
+</h1>
+<p style="margin:0 0 14px;">
+  We're thrilled to have you join <strong style="color:#ffffff;">TalentHire</strong> as a customer.
+</p>
+<p style="margin:0 0 14px;">
+  With TalentHire, you can easily discover verified performing artists and collaboration teams, check real-time availability, and book talent securely for your upcoming events.
+</p>
+<p style="margin:0 0 24px;">
+  Start exploring talented performers, compare packages, and submit your first booking request in just a few clicks.
+</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px;">
+  <tr>
+    <td style="border-radius:8px; background-color:#FF5722;">
+      <a href="{{ cta_url }}" style="display:inline-block; padding:12px 24px; font-size:15px; font-weight:700; color:#ffffff; text-decoration:none;">
+        Explore Artists &amp; Book Now
+      </a>
+    </td>
+  </tr>
+</table>
+<p style="margin:0; font-size:13px; color:#9ca3af;">
+  If you have any questions, simply reply or reach out through your TalentHire dashboard.
+</p>
+{% endblock %}

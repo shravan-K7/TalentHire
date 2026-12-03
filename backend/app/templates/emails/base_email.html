@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}TalentHire{% endblock %}</title>
+</head>
+<body style="margin:0; padding:0; background-color:#121212; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#e5e5e5;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#121212; padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px; background-color:#181818; border:1px solid #2a2a2a; border-radius:14px; overflow:hidden;">
+          <!-- Header -->
+          <tr>
+            <td style="padding:24px 32px; background-color:#141414; border-bottom:2px solid #FF5722;">
+              <span style="font-size:22px; font-weight:800; letter-spacing:-0.3px; color:#ffffff;">
+                Talent<span style="color:#FF5722;">Hire</span>
+              </span>
+            </td>
+          </tr>
+          <!-- Body -->
+          <tr>
+            <td style="padding:32px; font-size:15px; line-height:1.65; color:#d4d4d8;">
+              {% block content %}{% endblock %}
+            </td>
+          </tr>
+          <!-- Footer -->
+          <tr>
+            <td style="padding:20px 32px; background-color:#141414; border-top:1px solid #262626; font-size:12px; color:#888888; text-align:center;">
+              <p style="margin:0 0 6px;">&copy; TalentHire &mdash; Connecting Event Hosts &amp; Performing Artists</p>
+              <p style="margin:0;">
+                <a href="{{ frontend_url }}" style="color:#FF5722; text-decoration:none;">Visit TalentHire</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

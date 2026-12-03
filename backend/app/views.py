@@ -261,11 +261,14 @@ def register_view(request):
         )
 
     try:
-        user = User.objects.create_user(
-            username=username,
-            email=email,
-            password=password,
-        )
+        with transaction.atomic():
+            user = User.objects.create_user(
+                username=username,
+                email=email,
+                password=password,
+            )
+            from .services.email_service import send_welcome_email
+            transaction.on_commit(lambda: send_welcome_email(user, role))
     except IntegrityError:
         return JsonResponse(
             {"error": "Unable to create this account. Try another username."},

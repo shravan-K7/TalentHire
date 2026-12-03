@@ -1,0 +1,28 @@
+{% extends "emails/base_email.html" %}
+{% block title %}Welcome to TalentHire as an Artist{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 16px; font-size:22px; font-weight:700; color:#ffffff;">
+  Welcome to TalentHire, {{ display_name }}!
+</h1>
+<p style="margin:0 0 14px;">
+  We're excited to welcome you to <strong style="color:#ffffff;">TalentHire</strong> as a Performing Artist.
+</p>
+<p style="margin:0 0 14px;">
+  From your Artist Studio, you can receive direct booking requests, manage your availability calendar, collaborate with other artists in teams, and track your earnings.
+</p>
+<p style="margin:0 0 24px;">
+  To start getting discovered by event hosts, complete your artist profile, set your service locations, and upload your portfolio highlights.
+</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px;">
+  <tr>
+    <td style="border-radius:8px; background-color:#FF5722;">
+      <a href="{{ cta_url }}" style="display:inline-block; padding:12px 24px; font-size:15px; font-weight:700; color:#ffffff; text-decoration:none;">
+        Go to Artist Dashboard
+      </a>
+    </td>
+  </tr>
+</table>
+<p style="margin:0; font-size:13px; color:#9ca3af;">
+  Wishing you great performances ahead!
+</p>
+{% endblock %}
