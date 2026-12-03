@@ -1,0 +1,24 @@
+{% extends "emails/base_email.html" %}
+{% block title %}Collaboration Invitation — TalentHire{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#ffffff;">Collaboration Team Invitation</h1>
+<p style="margin:0 0 18px; color:#d4d4d8;">Hi {{ recipient_name }},</p>
+<p style="margin:0 0 20px; color:#d4d4d8;">
+  <strong style="color:#ffffff;">{{ inviter_name }}</strong> has invited you to join the collaboration team <strong style="color:#FF5722;">{{ team_name }}</strong> on TalentHire.
+</p>
+
+{% if message %}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141414; border:1px solid #2a2a2a; border-radius:10px; margin-bottom:22px;">
+  <tr>
+    <td style="padding:16px 20px; font-size:14px; color:#d4d4d8;">
+      <strong style="color:#9ca3af;">Message from {{ inviter_name }}:</strong><br />
+      <span>{{ message }}</span>
+    </td>
+  </tr>
+</table>
+{% endif %}
+
+<p style="margin:0 0 24px;">
+  <a href="{{ cta_url }}" style="display:inline-block; padding:12px 24px; background-color:#FF5722; color:#ffffff; text-decoration:none; font-weight:600; border-radius:8px; font-size:14px;">Review Invitation</a>
+</p>
+{% endblock %}

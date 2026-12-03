@@ -1,0 +1,60 @@
+{% extends "emails/base_email.html" %}
+{% block title %}{{ subject|default:"Booking Request" }} — TalentHire{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#ffffff;">{{ headline }}</h1>
+<p style="margin:0 0 18px; color:#d4d4d8;">Hi {{ recipient_name }},</p>
+<p style="margin:0 0 20px; color:#d4d4d8;">{{ intro_text }}</p>
+
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#141414; border:1px solid #2a2a2a; border-radius:10px; margin-bottom:22px;">
+  <tr>
+    <td style="padding:16px 20px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:14px; color:#d4d4d8;">
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af; width:42%;">Booking Reference</td>
+          <td style="padding:6px 0; color:#ffffff; font-weight:600;">#{{ booking_id }}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Artist</td>
+          <td style="padding:6px 0; color:#ffffff;">{{ artist_name }}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Customer</td>
+          <td style="padding:6px 0; color:#ffffff;">{{ customer_name }}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Event Type</td>
+          <td style="padding:6px 0; color:#ffffff;">{{ event_type }}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Date &amp; Time</td>
+          <td style="padding:6px 0; color:#ffffff;">{{ event_datetime }}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Location</td>
+          <td style="padding:6px 0; color:#ffffff;">{{ event_location }}</td>
+        </tr>
+        {% if performance_duration %}
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Duration</td>
+          <td style="padding:6px 0; color:#ffffff;">{{ performance_duration }}</td>
+        </tr>
+        {% endif %}
+        {% if budget_display %}
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Indicative Budget</td>
+          <td style="padding:6px 0; color:#FF5722; font-weight:600;">{{ budget_display }}</td>
+        </tr>
+        {% endif %}
+        <tr>
+          <td style="padding:6px 0; color:#9ca3af;">Status</td>
+          <td style="padding:6px 0; color:#FF5722; font-weight:600;">{{ status_label }}</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<p style="margin:0 0 24px;">
+  <a href="{{ cta_url }}" style="display:inline-block; padding:12px 24px; background-color:#FF5722; color:#ffffff; text-decoration:none; font-weight:600; border-radius:8px; font-size:14px;">{{ cta_label }}</a>
+</p>
+{% endblock %}

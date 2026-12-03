@@ -117,7 +117,6 @@ export default function PerformanceRequirements({
             placeholder="e.g. 5000"
             value={formData.budget || ''}
             onChange={handleChange}
-            onFocus={() => onFocusField && onFocusField('budget')}
           />
           {fieldError.field === 'budget' && (
             <div className="booking-field-pointer" role="alert">

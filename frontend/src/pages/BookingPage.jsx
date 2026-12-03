@@ -29,10 +29,26 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
 
+  const getDefaultEventDate = () => {
+    const now = new Date();
+    const future = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const y = future.getFullYear();
+    const m = String(future.getMonth() + 1).padStart(2, '0');
+    const d = String(future.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const getCurrentMonthStr = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+  };
+
   // Comprehensive Form State matching backend model
   const [formData, setFormData] = useState({
     event_type: '',
-    event_date: '2026-11-20',
+    event_date: getDefaultEventDate(),
     event_time: '19:00',
     event_location: '',
     event_area: '',
@@ -69,7 +85,7 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
   const [customerBookings, setCustomerBookings] = useState([]);
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState('');
-  const [currentMonth, setCurrentMonth] = useState('2026-11');
+  const [currentMonth, setCurrentMonth] = useState(() => getCurrentMonthStr());
   const availabilityReqIdRef = useRef(0);
   const currentMonthRef = useRef(currentMonth);
 
@@ -175,6 +191,22 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
     };
   }, [artistId, user, loadAvailability]);
 
+  function getBudgetValidationError(value) {
+    if (value === '') return '';
+
+    const budget = Number(value);
+    if (Number.isNaN(budget) || budget < 0) {
+      return 'Budget cannot be negative.';
+    }
+
+    const minimum = Number(artist?.starting_price || 0);
+    if (minimum > 0 && budget < minimum) {
+      return `Budget cannot be less than the artist's starting price (₹${minimum.toLocaleString('en-IN')}).`;
+    }
+
+    return '';
+  }
+
   function handleChange(e) {
     const { name, value } = e.target;
     setFormData((prev) => ({
@@ -184,7 +216,10 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
     if (submitError) {
       setSubmitError('');
     }
-    if (fieldError.field) {
+    if (name === 'budget') {
+      const budgetError = getBudgetValidationError(value);
+      setFieldError(budgetError ? { field: 'budget', message: budgetError } : { field: '', message: '' });
+    } else if (fieldError.field && fieldError.field !== 'budget') {
       setFieldError({ field: '', message: '' });
     }
   }
@@ -196,7 +231,8 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
   }
 
   function pointOutField(fieldId, message) {
-    setSubmitError(message);
+    // Field validation belongs beside the relevant control. Keep the page-level
+    // alert for submission/API failures only.
     setFieldError({ field: fieldId, message });
 
     setTimeout(() => {
@@ -318,10 +354,18 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
     }
 
     // 8. Budget Validation
-    if (formData.budget) {
+    if (formData.budget !== '' && formData.budget !== null && formData.budget !== undefined) {
       const budNum = Number(formData.budget);
       if (isNaN(budNum) || budNum < 0) {
         pointOutField('budget', 'Budget cannot be negative.');
+        return;
+      }
+      const minPrice = Number(artist?.starting_price || 0);
+      if (minPrice > 0 && budNum < minPrice) {
+        pointOutField(
+          'budget',
+          `Budget cannot be less than the artist's starting price (₹${minPrice.toLocaleString('en-IN')}).`
+        );
         return;
       }
     }

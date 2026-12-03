@@ -63,7 +63,7 @@ function format12Hour(timeStr) {
 }
 
 export default function BookingCalendarPicker({
-  selectedDate = '2026-11-20',
+  selectedDate = '',
   selectedTime = '19:00',
   onDateChange,
   onTimeChange,

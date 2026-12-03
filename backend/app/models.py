@@ -1691,6 +1691,77 @@ class TeamBookingFinancialLedger(models.Model):
         return f"Ledger #{self.id}: {self.entry_type} TB#{self.team_booking_id} ({self.amount})"
 
 
+class EmailNotificationLog(models.Model):
+    """
+    Tracks automated email notifications for idempotency, auditing, and failure diagnostics.
+    Never stores SMTP credentials, tokens, or sensitive secrets.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+        SKIPPED = "skipped", "Skipped"
+
+    event_type = models.CharField(max_length=80, db_index=True)
+    idempotency_key = models.CharField(max_length=191, unique=True)
+    recipient_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="email_notification_logs",
+    )
+    recipient_email = models.EmailField()
+    booking = models.ForeignKey(
+        Booking,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="email_logs",
+    )
+    team_booking = models.ForeignKey(
+        TeamBooking,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="email_logs",
+    )
+    payment = models.ForeignKey(
+        Payment,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="email_logs",
+    )
+    refund = models.ForeignKey(
+        Refund,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="email_logs",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["event_type", "status"]),
+        ]
+
+    def __str__(self):
+        return f"EmailLog #{self.id}: {self.event_type} -> {self.recipient_email} ({self.status})"
+
+
+
 
 
 

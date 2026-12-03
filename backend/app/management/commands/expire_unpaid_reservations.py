@@ -71,11 +71,16 @@ class Command(BaseCommand):
         # 2. Expire team booking reservations and member confirmations
         team_results = check_and_expire_team_reservations(team_booking=team_booking, artist=artist)
 
+        # 3. Send reminders for pending member confirmations approaching deadline
+        from app.services.notification_service import send_pending_member_confirmation_reminders
+        reminders_sent = send_pending_member_confirmation_reminders(hours_before_deadline=24)
+
         msg = (
             f"Expiry check complete: individual_checked={results.get('checked', 0)}, "
             f"individual_expired={results.get('expired', 0)}, individual_retained={results.get('retained', 0)}, "
             f"team_awaiting_payment_expired={team_results.get('awaiting_expired', 0)}, "
-            f"team_member_confirmations_expired={team_results.get('members_expired', 0)}"
+            f"team_member_confirmations_expired={team_results.get('members_expired', 0)}, "
+            f"member_reminders_processed={reminders_sent}"
         )
         logger.info(msg)
         self.stdout.write(self.style.SUCCESS(msg))

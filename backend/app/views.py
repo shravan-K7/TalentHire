@@ -29,6 +29,27 @@ from google.oauth2 import id_token
 
 from .forms import LoginForm, ArtistProfileForm
 from .services.cancellation_policy import calculate_cancellation_refund
+from .services.notification_service import (
+    notify_booking_accepted,
+    notify_booking_cancelled,
+    notify_booking_created,
+    notify_booking_expired,
+    notify_booking_rejected,
+    notify_booking_unavailable,
+    notify_collaboration_invitation,
+    notify_collaboration_invitation_responded,
+    notify_member_confirmation_reminder,
+    notify_payment_success,
+    notify_refund_success,
+    notify_team_booking_all_confirmed,
+    notify_team_booking_cancelled,
+    notify_team_booking_created,
+    notify_team_booking_expired,
+    notify_team_booking_owner_approved,
+    notify_team_booking_owner_rejected,
+    notify_team_member_rejected,
+    schedule_notification,
+)
 from .models import (
     ArtistProfile,
     ArtistServiceDistrict,
@@ -2495,6 +2516,13 @@ def create_booking_view(request):
                     {"error": "Budget cannot be negative."},
                     status=400,
                 )
+            if artist.starting_price is not None and budget_val < artist.starting_price:
+                return JsonResponse(
+                    {
+                        "error": f"Budget cannot be less than the artist's starting price (₹{artist.starting_price})."
+                    },
+                    status=400,
+                )
         except (ValueError, TypeError, ArithmeticError):
             return JsonResponse(
                 {"error": "Please Enter a valid budget."},
@@ -2614,6 +2642,8 @@ def create_booking_view(request):
                     cust_prof.save(update_fields=["phone"])
             except Exception:
                 pass
+
+        schedule_notification(notify_booking_created, booking)
 
     # Create notification for customer
     Notification.objects.create(
@@ -3454,6 +3484,14 @@ def customer_cancel_booking_view(request, booking_id):
             platform_fee=platform_fee,
             artist_payout=artist_payout,
         )
+        schedule_notification(
+            notify_booking_cancelled,
+            booking_locked,
+            "customer",
+            refund_amount=refund_amount,
+            artist_payout=artist_payout,
+            reason=reason,
+        )
 
     # If eligible for a refund (> 0 and payment is SUCCESS), call initiate_payment_refund
     if calc["is_eligible_for_refund"] and payment and payment.status == Payment.Status.SUCCESS:
@@ -3655,6 +3693,13 @@ def artist_cancel_booking_view(request, booking_id):
             retained_amount=Decimal("0.00"),
             platform_fee=Decimal("0.00"),
             artist_payout=Decimal("0.00"),
+        )
+        schedule_notification(
+            notify_booking_cancelled,
+            booking_locked,
+            "artist",
+            refund_amount=refund_amount,
+            reason=reason,
         )
 
     # If payment was captured, issue 100% full refund
@@ -4937,6 +4982,7 @@ def artist_respond_booking_view(request, booking_id):
                     ),
                     notification_type=Notification.NotificationType.BOOKING_UPDATE,
                 )
+                schedule_notification(notify_booking_unavailable, comp_b)
 
             deadline_str = timezone.localtime(deadline_dt, timezone=kolkata_tz).strftime(
                 "%b %d, %Y at %I:%M %p IST"
@@ -4966,6 +5012,7 @@ def artist_respond_booking_view(request, booking_id):
                 ),
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+            schedule_notification(notify_booking_accepted, booking_locked)
 
             return JsonResponse(
                 {
@@ -5024,6 +5071,7 @@ def artist_respond_booking_view(request, booking_id):
                 message=f"{artist.stage_name} was unable to accept your booking for {booking_locked.event_type}. Reason: {booking_locked.response_message}",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+            schedule_notification(notify_booking_rejected, booking_locked)
 
             return JsonResponse(
                 {
@@ -5642,6 +5690,7 @@ def dispatch_payment_success_notifications(payment):
                 message=artist_msg,
                 notification_type=Notification.NotificationType.PAYMENT,
             )
+    schedule_notification(notify_payment_success, payment)
 
 
 def dispatch_reservation_expired_notifications(booking, artist):
@@ -5684,6 +5733,7 @@ def dispatch_reservation_expired_notifications(booking, artist):
                 ),
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+    schedule_notification(notify_booking_expired, booking)
 
 
 def dispatch_refund_notifications(refund):
@@ -5729,6 +5779,7 @@ def dispatch_refund_notifications(refund):
                     message=f"Team Booking #TB-{tb.id} ({tb.package_name}) has been refunded to the customer.",
                     notification_type=Notification.NotificationType.PAYMENT,
                 )
+        schedule_notification(notify_refund_success, refund)
         return
 
     booking = refund.booking
@@ -5778,6 +5829,7 @@ def dispatch_refund_notifications(refund):
                 message=artist_msg,
                 notification_type=Notification.NotificationType.PAYMENT,
             )
+    schedule_notification(notify_refund_success, refund)
 
 
 def update_payment_refund_status(payment):
@@ -8319,6 +8371,7 @@ def artist_team_invite_view(request, team_id):
                 message=f"{caller_artist.stage_name} invited you to join the team '{team.name}'.",
                 notification_type=Notification.NotificationType.GENERAL,
             )
+            schedule_notification(notify_collaboration_invitation, existing_membership, caller_artist)
         logger.info(
             f"[Invite] Renewed invitation #{existing_membership.id} for {target_artist.stage_name} (Team #{team.id} '{team.name}', Inviter: {caller_artist.stage_name})"
         )
@@ -8348,6 +8401,7 @@ def artist_team_invite_view(request, team_id):
             message=f"{caller_artist.stage_name} invited you to join the team '{team.name}'.",
             notification_type=Notification.NotificationType.GENERAL,
         )
+        schedule_notification(notify_collaboration_invitation, membership, caller_artist)
     logger.info(
         f"[Invite] Created invitation #{membership.id} for {target_artist.stage_name} (Team #{team.id} '{team.name}', Inviter: {caller_artist.stage_name})"
     )
@@ -8514,6 +8568,7 @@ def artist_respond_invitation_view(request, invitation_id):
                 message=f"{artist.stage_name} has accepted your invitation to join '{invitation.team.name}'.",
                 notification_type=Notification.NotificationType.GENERAL,
             )
+            schedule_notification(notify_collaboration_invitation_responded, invitation, True)
 
         logger.info(
             f"[Invitation Respond] Artist '{artist.stage_name}' (#{artist.id}) accepted invitation #{invitation.id} to join Team #{invitation.team_id} '{invitation.team.name}'"
@@ -8538,6 +8593,7 @@ def artist_respond_invitation_view(request, invitation_id):
                 message=f"{artist.stage_name} declined the invitation to join '{invitation.team.name}'.",
                 notification_type=Notification.NotificationType.GENERAL,
             )
+            schedule_notification(notify_collaboration_invitation_responded, invitation, False)
 
         logger.info(
             f"[Invitation Respond] Artist '{artist.stage_name}' (#{artist.id}) declined invitation #{invitation.id} to join Team #{invitation.team_id} '{invitation.team.name}'"
@@ -9859,6 +9915,7 @@ def check_and_expire_team_reservations(team_booking=None, team=None, customer=No
                 message=f"The booking for '{tb.package_name}' on {tb.event_day} expired due to non-payment within 24 hours.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+        schedule_notification(notify_team_booking_expired, tb, "payment")
 
     # Expire pending member confirmations
     members_expired = list(qs.filter(
@@ -9886,6 +9943,7 @@ def check_and_expire_team_reservations(team_booking=None, team=None, customer=No
                 message=f"The confirmation window for '{tb.package_name}' on {tb.event_day} has expired.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+        schedule_notification(notify_team_booking_expired, tb, "member_confirmation")
 
     return {
         "awaiting_expired": len(awaiting_expired),
@@ -10047,6 +10105,7 @@ def _verify_team_booking_payment(payment, payment_id, order_id, signature, reque
                             message=f"Team booking with '{tb_locked.team.name}' for '{tb_locked.package_name}' on {tb_locked.event_day} is confirmed and paid.",
                             notification_type=Notification.NotificationType.BOOKING_UPDATE,
                         )
+                schedule_notification(notify_payment_success, locked_payment)
 
     if refund_needed:
         initiate_payment_refund(
@@ -10158,6 +10217,7 @@ def _handle_team_booking_webhook(pay_info, payment_entity, event_id):
                             message=f"Team booking with '{tb_locked.team.name}' for '{tb_locked.package_name}' on {tb_locked.event_day} is confirmed and paid.",
                             notification_type=Notification.NotificationType.BOOKING_UPDATE,
                         )
+                schedule_notification(notify_payment_success, payment)
 
         ProcessedWebhookEvent.objects.create(event_id=event_id, event_type="payment.captured")
 
@@ -10383,6 +10443,7 @@ def customer_create_team_booking_view(request, team_id, package_id):
                 message=f"Customer '{request.user.get_full_name() or request.user.username}' requested to book '{pkg.name}' for {event_day.strftime('%b %d, %Y')}.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+        schedule_notification(notify_team_booking_created, tb)
 
     return JsonResponse(
         {
@@ -10503,6 +10564,12 @@ def _execute_approved_team_cancellation(tb, cancellation, reviewer_user, decisio
         if payment and payment.status == Payment.Status.PENDING:
             payment.status = Payment.Status.FAILED
             payment.save(update_fields=["status", "updated_at"])
+        schedule_notification(
+            notify_team_booking_cancelled,
+            tb_locked,
+            reason=cancel_locked.reason,
+            refund_amount=cancel_locked.refund_amount,
+        )
 
     refund_success = False
     refund_obj = None
@@ -11180,6 +11247,7 @@ def artist_team_booking_respond_view(request, team_id, booking_id):
                 message=f"The team owner of '{team.name}' has declined your booking request for '{tb.package_name}'.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+            schedule_notification(notify_team_booking_owner_rejected, tb)
 
         return JsonResponse(
             {
@@ -11285,6 +11353,7 @@ def artist_team_booking_respond_view(request, team_id, booking_id):
                 message=f"All participating members for '{tb.package_name}' on {tb.event_day} have confirmed. Please complete payment within 24 hours.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+            schedule_notification(notify_team_booking_all_confirmed, tb)
         else:
             tb.status = TeamBooking.Status.PENDING_MEMBER_CONFIRMATIONS
             tb.member_confirmation_deadline = now + datetime.timedelta(hours=48)
@@ -11299,6 +11368,7 @@ def artist_team_booking_respond_view(request, team_id, booking_id):
                 message=f"The team owner approved your booking request for '{tb.package_name}'. Now awaiting individual confirmations from team members.",
                 notification_type=Notification.NotificationType.BOOKING_UPDATE,
             )
+            schedule_notification(notify_team_booking_owner_approved, tb)
 
     return JsonResponse(
         {
@@ -11459,6 +11529,7 @@ def artist_member_confirmation_respond_view(request, confirmation_id):
                     message=f"Team member '{artist.stage_name}' declined booking for '{tb.package_name}' on {tb.event_day}. The booking has been marked rejected.",
                     notification_type=Notification.NotificationType.BOOKING_UPDATE,
                 )
+            schedule_notification(notify_team_member_rejected, tb, artist)
 
         return JsonResponse(
             {
@@ -11572,6 +11643,7 @@ def artist_member_confirmation_respond_view(request, confirmation_id):
                     message=f"All members for '{tb.package_name}' on {tb.event_day} have accepted! Booking is now awaiting customer payment.",
                     notification_type=Notification.NotificationType.BOOKING_UPDATE,
                 )
+            schedule_notification(notify_team_booking_all_confirmed, tb)
 
     return JsonResponse(
         {
