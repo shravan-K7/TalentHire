@@ -1418,6 +1418,23 @@
   color: #ffffff;
 }
 
+.coverage-distinction-value--secondary {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: #b8b8b8;
+}
+
+.coverage-distinction-col--secondary {
+  opacity: 0.85;
+}
+
+.artist-stat-sublabel {
+  display: block;
+  font-size: 0.78rem;
+  color: #a8a8a8;
+  margin-top: 2px;
+}
+
 .coverage-distinction-hint {
   font-size: 0.78rem;
   color: #a0a0a0;
@@ -1452,15 +1469,19 @@
 
 .artist-coverage-state-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
 .artist-coverage-state-name-wrap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .artist-coverage-state-name {
@@ -1468,6 +1489,7 @@
   font-weight: 700;
   color: #ffffff;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .artist-coverage-ut-tag {
@@ -1483,6 +1505,11 @@
   font-size: 0.8rem;
   color: #8e8e8e;
   font-weight: 500;
+}
+
+.artist-coverage-state-count.is-all-districts {
+  color: #ff8a65;
+  font-weight: 600;
 }
 
 /* Compact District Chips */
@@ -1503,6 +1530,8 @@
   border-radius: 6px;
   font-size: 0.84rem;
   font-weight: 500;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   transition: all 0.15s ease;
 }
 

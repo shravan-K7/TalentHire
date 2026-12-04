@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
+import useScrollReveal from '../hooks/useScrollReveal';
 import { fetchArtistDetail, toggleFavoriteArtist } from '../services/authService';
 import '../css/Artists.css';
 import '../css/ArtistDetails.css';
@@ -55,6 +56,8 @@ const DEFAULT_REEL_ITEMS = [
 ];
 
 function ArtistDetails({ artistId, user, onLogout, navigate }) {
+  const revealRoot = useRef(null);
+  useScrollReveal(revealRoot);
   const [artist, setArtist] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -319,12 +322,24 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
   const totalDistrictsCount = Array.isArray(artist?.service_districts)
     ? artist.service_districts.length
     : serviceStates.reduce((acc, st) => acc + (st.districts?.length || 0), 0);
+  const coverageLabel = artist?.service_coverage_label || 'Coverage not specified';
+  const coverageStatValue =
+    totalDistrictsCount === 0
+      ? 'Coverage not specified'
+      : serviceStates.length > 1
+        ? `${serviceStates.length} States`
+        : coverageLabel;
+  const coverageStatSupport =
+    totalDistrictsCount > 0
+      ? `${totalDistrictsCount} district${totalDistrictsCount === 1 ? '' : 's'} covered`
+      : null;
+  const coveredStateNames = serviceStates.map((st) => st.name).filter(Boolean).join(', ');
 
   return (
     <div className="artist-details-wrapper">
       <Navbar user={user} onLogout={onLogout} currentPath="/artists" navigate={navigate} />
 
-      <main className="artist-details-content">
+      <main className="artist-details-content" ref={revealRoot}>
         {/* Top Breadcrumb Navigation */}
         <nav className="artist-breadcrumb-nav" aria-label="Breadcrumb">
           <button
@@ -546,7 +561,7 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FF5722" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" />
                     </svg>
-                    <span>Travel: <strong>{travelDisplay}</strong></span>
+                    <span>Service Coverage: <strong>{coverageLabel}</strong></span>
                   </span>
                   <span className="meta-divider">•</span>
                   <span>{artist.languages || 'English & Hindi'}</span>
@@ -578,9 +593,12 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
 
                   <div className="artist-stat-card">
                     <span className="artist-stat-value highlight-travel-stat">
-                      {travelDisplay}
+                      {coverageStatValue}
                     </span>
-                    <span className="artist-stat-label">Travel availability</span>
+                    {coverageStatSupport && (
+                      <span className="artist-stat-sublabel">{coverageStatSupport}</span>
+                    )}
+                    <span className="artist-stat-label">Service Coverage</span>
                   </div>
 
                   <div className="artist-stat-card">
@@ -599,7 +617,7 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                 </section>
 
                 {/* Section: About the Performer */}
-                <article className="artist-card-section">
+                <article className="artist-card-section" data-reveal>
                   <h2 className="artist-section-title">About the Performer</h2>
                   <p className="artist-bio-text">
                     {artist.bio ||
@@ -618,7 +636,7 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                 </article>
 
                 {/* Section: Service Coverage */}
-                <article className="artist-card-section artist-coverage-section" id="service-coverage">
+                <article className="artist-card-section artist-coverage-section" id="service-coverage" data-reveal>
                   <div className="artist-coverage-header">
                     <div className="artist-coverage-heading-wrap">
                       <div className="artist-coverage-title-row">
@@ -635,29 +653,38 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                     </div>
                   </div>
 
-                  {/* Travel Preference vs Service Coverage Distinction */}
+                  {/* Service Coverage Summary & Secondary Travel Preference */}
                   <div className="artist-coverage-distinction-banner">
                     <div className="coverage-distinction-col">
-                      <span className="coverage-distinction-label">Travel Availability (Preference)</span>
-                      <span className="coverage-distinction-value">{travelDisplay}</span>
-                      <span className="coverage-distinction-hint">Broad regional travel preference</span>
+                      <span className="coverage-distinction-label">Service Coverage</span>
+                      <span className="coverage-distinction-value">{coverageLabel}</span>
+                      <span className="coverage-distinction-hint">
+                        {totalDistrictsCount > 0
+                          ? `Bookings are accepted in ${totalDistrictsCount} selected district${totalDistrictsCount === 1 ? '' : 's'} across ${serviceStates.length} state${serviceStates.length === 1 ? '' : 's'}.`
+                          : 'No service districts specified.'}
+                      </span>
                     </div>
                     <div className="coverage-distinction-divider" />
-                    <div className="coverage-distinction-col">
-                      <span className="coverage-distinction-label">Service Coverage (Configured)</span>
-                      <span className="coverage-distinction-value">
-                        {totalDistrictsCount > 0
-                          ? `${totalDistrictsCount} District${totalDistrictsCount === 1 ? '' : 's'} across ${serviceStates.length} State${serviceStates.length === 1 ? '' : 's'}/UT${serviceStates.length === 1 ? '' : 's'}`
-                          : 'No specific districts mapped'}
-                      </span>
-                      <span className="coverage-distinction-hint">Actual confirmed destination coverage</span>
+                    <div className="coverage-distinction-col coverage-distinction-col--secondary">
+                      <span className="coverage-distinction-label">Travel Preference</span>
+                      <span className="coverage-distinction-value coverage-distinction-value--secondary">{travelDisplay}</span>
+                      <span className="coverage-distinction-hint">General artist preference only</span>
                     </div>
                   </div>
 
                   {/* Districts Grouped by State */}
                   {serviceStates && serviceStates.length > 0 ? (
                     <div className="artist-coverage-states-container">
-                      {serviceStates.map((st) => (
+                      {serviceStates.map((st) => {
+                        const selectedCount = st.selected_count ?? st.districts?.length ?? 0;
+                        const totalInState = st.total_districts_in_state ?? 0;
+                        const stateCountLabel = st.is_all_districts
+                          ? 'All districts'
+                          : totalInState > 0
+                            ? `${selectedCount} of ${totalInState} districts`
+                            : `${selectedCount} district${selectedCount === 1 ? '' : 's'}`;
+
+                        return (
                         <div key={st.id || st.name} className="artist-coverage-state-card">
                           <div className="artist-coverage-state-header">
                             <div className="artist-coverage-state-name-wrap">
@@ -670,8 +697,8 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                                 <span className="artist-coverage-ut-tag">UT</span>
                               )}
                             </div>
-                            <span className="artist-coverage-state-count">
-                              {st.districts?.length || 0} district{st.districts?.length === 1 ? '' : 's'}
+                            <span className={`artist-coverage-state-count${st.is_all_districts ? ' is-all-districts' : ''}`}>
+                              {stateCountLabel}
                             </span>
                           </div>
 
@@ -684,7 +711,8 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                             ))}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="artist-coverage-empty-box">
@@ -694,16 +722,16 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                           <circle cx="12" cy="10" r="3" />
                         </svg>
                       </div>
-                      <h3 className="coverage-empty-title">No Specific Districts Configured</h3>
+                      <h3 className="coverage-empty-title">Coverage not specified</h3>
                       <p className="coverage-empty-message">
-                        This performer has not mapped specific district coverage yet. They accept bookings based on their travel preference of <strong>{travelDisplay}</strong>.
+                        This performer has not selected any service districts yet.
                       </p>
                     </div>
                   )}
                 </article>
 
                 {/* Section: Performance Reel */}
-                <article className="artist-card-section">
+                <article className="artist-card-section" data-reveal>
                   <h2 className="artist-section-title">Performance Reel</h2>
                   <p className="artist-section-sub">
                     Watch highlights from live shows and performances.
@@ -749,7 +777,7 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                 </article>
 
                 {/* Section: Photo Gallery */}
-                <article className="artist-card-section">
+                <article className="artist-card-section" data-reveal>
                   <h2 className="artist-section-title">Photo Gallery</h2>
                   <p className="artist-section-sub">
                     Moments from past performances and events.
@@ -774,7 +802,7 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                 </article>
 
                 {/* Section: Completed Shows */}
-                <article className="artist-card-section">
+                <article className="artist-card-section" data-reveal>
                   <h2 className="artist-section-title">Completed Shows</h2>
                   <p className="artist-section-sub">
                     A few recent events performed by {artist.stage_name}.
@@ -791,7 +819,7 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                 </article>
 
                 {/* Section: Reviews & Ratings */}
-                <article className="artist-card-section">
+                <article className="artist-card-section" data-reveal>
                   <h2 className="artist-section-title">Reviews & Ratings</h2>
                   <p className="artist-section-sub">
                     What event organizers say about the performance.
@@ -852,16 +880,22 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                       </svg>
                     </div>
                     <div className="booking-travel-content">
-                      <span className="booking-travel-title">Travel Availability</span>
+                      <span className="booking-travel-title">Service Coverage</span>
                       <span className="booking-travel-value">
-                        {travelDisplay}
+                        {coverageLabel}
                       </span>
                       {totalDistrictsCount > 0 ? (
-                        <a href="#service-coverage" className="booking-coverage-link">
-                          Covers {totalDistrictsCount} district{totalDistrictsCount === 1 ? '' : 's'} ({serviceStates.length} state{serviceStates.length === 1 ? '' : 's'})
-                        </a>
+                        <>
+                          <a href="#service-coverage" className="booking-coverage-link">
+                            {serviceStates.length} state{serviceStates.length === 1 ? '' : 's'} · {totalDistrictsCount} district{totalDistrictsCount === 1 ? '' : 's'}
+                            {coveredStateNames ? ` (${coveredStateNames})` : ''}
+                          </a>
+                          <span className="booking-coverage-subtext">
+                            Bookings are accepted in the listed service districts.
+                          </span>
+                        </>
                       ) : (
-                        <span className="booking-coverage-subtext">No specific districts set</span>
+                        <span className="booking-coverage-subtext">Coverage not specified</span>
                       )}
                     </div>
                   </div>

@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
+import HeroLocationAutocomplete from '../components/common/HeroLocationAutocomplete';
+import useScrollReveal from '../hooks/useScrollReveal';
 import '../css/Home.css';
 
 // Default curated fallback artists to ensure flawless presentation matching layout
@@ -131,10 +133,14 @@ const CATEGORIES = [
 ];
 
 function Home({ user, onLogout, navigate }) {
+  const revealRoot = useRef(null);
+  useScrollReveal(revealRoot);
   // Search form fields
   const [eventType, setEventType] = useState('');
   const [city, setCity] = useState('');
+  const [selectedLocation, setSelectedLocation] = useState(null);
   const [date, setDate] = useState('');
+  const [todayIso] = useState(() => new Date().toISOString().split('T')[0]);
 
   // Featured artists from backend or fallback
   const [featuredArtists, setFeaturedArtists] = useState(DEFAULT_FEATURED_ARTISTS);
@@ -207,16 +213,22 @@ function Home({ user, onLogout, navigate }) {
 
   function handleSearchSubmit(e) {
     if (e && e.preventDefault) e.preventDefault();
-    const queryParts = [];
-    if (city.trim()) queryParts.push(city.trim());
-    if (eventType.trim() && eventType !== 'all') queryParts.push(eventType.trim());
-
     const searchParams = new URLSearchParams();
-    if (queryParts.length > 0) {
-      searchParams.set('search', queryParts.join(' '));
-    }
     if (eventType && eventType !== 'all') {
       searchParams.set('category', eventType);
+    }
+    if (selectedLocation) {
+      if (selectedLocation.state_id) {
+        searchParams.set('state_id', String(selectedLocation.state_id));
+      }
+      if (selectedLocation.district_id) {
+        searchParams.set('district_id', String(selectedLocation.district_id));
+      }
+    } else if (city.trim()) {
+      searchParams.set('location', city.trim());
+    }
+    if (date) {
+      searchParams.set('event_date', date);
     }
 
     const url = `/artists${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
@@ -251,11 +263,11 @@ function Home({ user, onLogout, navigate }) {
       {/* 1. Header / Navbar */}
       <Navbar user={user} onLogout={onLogout} currentPath="/" navigate={navigate} />
 
-      <main className="home-layout-main">
+      <main className="home-layout-main" ref={revealRoot}>
         {/* =================================================================
             PAGE 1: HERO SECTION
             ================================================================= */}
-        <section className="layout-hero-section" id="home">
+        <section className="layout-hero-section" id="home" data-reveal>
           <div className="layout-hero-container">
             {/* Left Content Column */}
             <div className="layout-hero-left">
@@ -296,29 +308,36 @@ function Home({ user, onLogout, navigate }) {
 
                 <div className="hero-search-divider" />
 
-                <div className="hero-search-field">
+                <div className="hero-search-field hero-search-location-field">
                   <label htmlFor="search-city">City / District</label>
-                  <input
-                    id="search-city"
-                    type="text"
-                    placeholder="Enter city"
+                  <HeroLocationAutocomplete
+                    inputId="search-city"
+                    placeholder="Search city or district"
                     value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    required
+                    selectedLocation={selectedLocation}
+                    onInputChange={(val) => {
+                      setCity(val);
+                      setSelectedLocation(null);
+                    }}
+                    onSelectLocation={(loc) => {
+                      setSelectedLocation(loc);
+                      setCity(loc.label);
+                    }}
                   />
                 </div>
 
                 <div className="hero-search-divider" />
 
-                <div className="hero-search-field">
+                {/* <div className="hero-search-field">
                   <label htmlFor="search-date">Date</label>
                   <input
                     id="search-date"
                     type="date"
+                    min={todayIso}
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                   />
-                </div>
+                </div> */}
 
                 <button type="submit" className="hero-search-btn">
                   Search
@@ -354,15 +373,12 @@ function Home({ user, onLogout, navigate }) {
               </div>
             </div>
 
-            {/* Right Hero Video Card */}
+            {/* Right Hero Image Card */}
             <div className="layout-hero-right">
               <div className="hero-image-card">
-                <video
-                  src="/videos/hero-stage.mp4"
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
+                <img
+                  src="/images/hero-stage.jpg"
+                  alt="Live performing artists on stage"
                   className="hero-image-img"
                 />
               </div>
@@ -373,17 +389,18 @@ function Home({ user, onLogout, navigate }) {
         {/* =================================================================
             PAGE 1: ARTIST CATEGORIES
             ================================================================= */}
-        <section className="layout-section categories-section" id="categories">
+        <section className="layout-section categories-section" id="categories" data-reveal>
           <div className="section-title-wrap">
             <h2 className="section-main-heading">Artist Categories</h2>
             <p className="section-sub-heading">Browse by the kind of performance your event needs.</p>
           </div>
 
-          <div className="categories-tiles-grid">
+          <div className="categories-tiles-grid" data-reveal-group>
             {CATEGORIES.map((cat) => (
               <div
                 key={cat.id}
                 className="category-tile-card"
+                data-reveal
                 onClick={() => handleCategoryClick(cat)}
                 role="button"
                 tabIndex={0}
@@ -401,7 +418,7 @@ function Home({ user, onLogout, navigate }) {
         {/* =================================================================
             PAGE 1 & 2: FEATURED ARTISTS
             ================================================================= */}
-        <section className="layout-section featured-artists-section" id="featured-artists">
+        <section className="layout-section featured-artists-section" id="featured-artists" data-reveal>
           <div className="section-title-row">
             <div className="section-title-wrap">
               <h2 className="section-main-heading">Featured Artists</h2>
@@ -416,9 +433,9 @@ function Home({ user, onLogout, navigate }) {
             </button>
           </div>
 
-          <div className="featured-artists-grid">
+          <div className="featured-artists-grid" data-reveal-group>
             {featuredArtists.map((artist) => (
-              <article key={artist.id} className="featured-artist-card">
+              <article key={artist.id} className="featured-artist-card" data-reveal>
                 {/* Photo container */}
                 <div
                   className="featured-artist-photo-box"
@@ -466,32 +483,32 @@ function Home({ user, onLogout, navigate }) {
         {/* =================================================================
             PAGE 2: HOW IT WORKS
             ================================================================= */}
-        <section className="layout-section how-it-works-section" id="how-it-works">
+        <section className="layout-section how-it-works-section" id="how-it-works" data-reveal>
           <div className="section-title-wrap">
             <h2 className="section-main-heading">How It Works</h2>
             <p className="section-sub-heading">Four simple steps from search to stage.</p>
           </div>
 
-          <div className="how-it-works-grid">
-            <div className="step-card">
+          <div className="how-it-works-grid" data-reveal-group>
+            <div className="step-card" data-reveal>
               <div className="step-number-badge">1</div>
               <h3 className="step-title">Explore Artists</h3>
               <p className="step-desc">Browse by category, city and budget.</p>
             </div>
 
-            <div className="step-card">
+            <div className="step-card" data-reveal>
               <div className="step-number-badge">2</div>
               <h3 className="step-title">Choose Your Favourite</h3>
               <p className="step-desc">Watch previews and compare profiles.</p>
             </div>
 
-            <div className="step-card">
+            <div className="step-card" data-reveal>
               <div className="step-number-badge">3</div>
               <h3 className="step-title">Send a Booking Request</h3>
               <p className="step-desc">Share your date, venue and requirements.</p>
             </div>
 
-            <div className="step-card">
+            <div className="step-card" data-reveal>
               <div className="step-number-badge">4</div>
               <h3 className="step-title">Confirm and Enjoy</h3>
               <p className="step-desc">Lock in the booking and enjoy the show.</p>
@@ -502,7 +519,7 @@ function Home({ user, onLogout, navigate }) {
         {/* =================================================================
             PAGE 2: POPULAR ARTISTS & UPCOMING PERFORMANCES
             ================================================================= */}
-        <section className="layout-section upcoming-performances-section">
+        <section className="layout-section upcoming-performances-section" data-reveal>
           <div className="section-title-wrap">
             <h2 className="section-main-heading">Popular Artists & Upcoming Performances</h2>
             <p className="section-sub-heading">Most booked this month, and shows you can catch live.</p>
@@ -517,11 +534,12 @@ function Home({ user, onLogout, navigate }) {
               No upcoming booked performances scheduled yet.
             </div>
           ) : (
-            <div className="upcoming-performances-grid">
+            <div className="upcoming-performances-grid" data-reveal-group>
               {upcomingPerformances.map((show) => (
                 <article
                   key={show.id}
                   className="upcoming-performance-card"
+                  data-reveal
                   onClick={() => handleArtistClick(show.artist.id)}
                   role="button"
                   tabIndex={0}
@@ -571,32 +589,32 @@ function Home({ user, onLogout, navigate }) {
         {/* =================================================================
             ABOUT TALENTHIRE / WHY CHOOSE US
             ================================================================= */}
-        <section className="layout-section why-choose-section" id="about">
+        <section className="layout-section why-choose-section" id="about" data-reveal>
           <div className="section-title-wrap">
             <h2 className="section-main-heading">Why Choose TalentHire?</h2>
             <p className="section-sub-heading">Connecting you directly with verified performers across India.</p>
           </div>
 
-          <div className="why-choose-grid">
-            <div className="why-choose-card">
+          <div className="why-choose-grid" data-reveal-group>
+            <div className="why-choose-card" data-reveal>
               <div className="why-choose-icon-circle">✓</div>
               <h3 className="why-choose-title">Verified Artists</h3>
               <p className="why-choose-desc">Every profile is reviewed and verified to guarantee professional performance standards.</p>
             </div>
 
-            <div className="why-choose-card">
+            <div className="why-choose-card" data-reveal>
               <div className="why-choose-icon-circle">₹</div>
               <h3 className="why-choose-title">Transparent Pricing</h3>
               <p className="why-choose-desc">Clear rates and transparent platform commission model with no hidden surcharges.</p>
             </div>
 
-            <div className="why-choose-card">
+            <div className="why-choose-card" data-reveal>
               <div className="why-choose-icon-circle">🔒</div>
               <h3 className="why-choose-title">Secure Payments</h3>
               <p className="why-choose-desc">Safe escrow booking reservation with Razorpay and authoritative refund protection.</p>
             </div>
 
-            <div className="why-choose-card">
+            <div className="why-choose-card" data-reveal>
               <div className="why-choose-icon-circle">📍</div>
               <h3 className="why-choose-title">Map & Location Ready</h3>
               <p className="why-choose-desc">Pinpoint venue locations across India with interactive maps and directions.</p>
@@ -609,7 +627,7 @@ function Home({ user, onLogout, navigate }) {
             Shown only for logged-in customers (not registered performing artists)
             ================================================================= */}
         {/* {isCustomerOnly && (
-          <section className="layout-section artist-cta-banner-section">
+          <section className="layout-section artist-cta-banner-section" data-reveal>
             <div className="artist-purple-banner">
               <div className="artist-purple-banner-content">
                 <h2 className="artist-purple-banner-title">Are you a performing artist?</h2>

@@ -10,7 +10,7 @@
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   padding: 56px clamp(20px, 3.5vw, 60px) 36px;
   position: relative;
-  margin-top: 60px;
+  /* margin-top: 60px; */
 }
 
 .footer-container {

@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Navbar from "../components/common/Navbar";
 import Footer from "../components/common/Footer";
+import useScrollReveal from "../hooks/useScrollReveal";
 import {
   Mic,
   Compass,
@@ -85,6 +86,8 @@ const WHY_CHOOSE_US = [
 ];
 
 export default function AboutUs({ user, onLogout, navigate }) {
+  const revealRoot = useRef(null);
+  useScrollReveal(revealRoot);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, []);
@@ -106,11 +109,11 @@ export default function AboutUs({ user, onLogout, navigate }) {
         navigate={navigate}
       />
 
-      <main className="about-main-container">
+      <main className="about-main-container" ref={revealRoot}>
         {/* =================================================================
             SECTION 1: HERO (Where talent meets opportunity)
             ================================================================= */}
-        <section className="about-hero-grid" aria-labelledby="aboutHeroTitle">
+        <section className="about-hero-grid" aria-labelledby="aboutHeroTitle" data-reveal>
           <div className="about-hero-left">
             <span className="about-badge">About TalentHire</span>
             <h1 id="aboutHeroTitle" className="about-hero-title">
@@ -144,7 +147,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
         {/* =================================================================
             SECTION 2: WHO WE ARE (An artist booking platform built for events)
             ================================================================= */}
-        <section className="about-who-grid" aria-labelledby="aboutWhoTitle">
+        <section className="about-who-grid" aria-labelledby="aboutWhoTitle" data-reveal>
           <div>
             <span className="about-badge">Who we are</span>
             <h2 id="aboutWhoTitle" className="about-section-title">
@@ -180,8 +183,8 @@ export default function AboutUs({ user, onLogout, navigate }) {
         {/* =================================================================
             SECTION 3: MISSION & VISION CARDS
             ================================================================= */}
-        <section className="about-mv-grid" aria-label="Our mission and vision">
-          <div className="about-mission-card">
+        <section className="about-mv-grid" aria-label="Our mission and vision" data-reveal-group>
+          <div className="about-mission-card" data-reveal>
             <div className="about-mv-icon-wrap">
               <Compass size={24} />
             </div>
@@ -191,7 +194,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
             </div>
           </div>
 
-          <div className="about-vision-card">
+          <div className="about-vision-card" data-reveal>
             <div className="about-mv-icon-wrap">
               <Eye size={24} />
             </div>
@@ -205,17 +208,17 @@ export default function AboutUs({ user, onLogout, navigate }) {
         {/* =================================================================
             SECTION 4: WHAT WE OFFER (5 Feature Cards Grid)
             ================================================================= */}
-        <section aria-labelledby="aboutOfferTitle">
+        <section aria-labelledby="aboutOfferTitle" data-reveal>
           <span className="about-badge">What we offer</span>
           <h2 id="aboutOfferTitle" className="about-section-title">
             Everything you need to book with confidence
           </h2>
 
-          <div className="about-offer-grid">
+          <div className="about-offer-grid" data-reveal-group>
             {WHAT_WE_OFFER.map((item, idx) => {
               const IconComp = item.icon;
               return (
-                <div key={idx} className="about-offer-card">
+                <div key={idx} className="about-offer-card" data-reveal>
                   <div className="about-card-icon-box">
                     <IconComp size={22} />
                   </div>
@@ -230,15 +233,15 @@ export default function AboutUs({ user, onLogout, navigate }) {
         {/* =================================================================
             SECTION 5: BUILT FOR BOTH SIDES OF THE STAGE
             ================================================================= */}
-        <section aria-labelledby="aboutSidesTitle">
+        <section aria-labelledby="aboutSidesTitle" data-reveal>
           <span className="about-badge">Who can use TalentHire</span>
           <h2 id="aboutSidesTitle" className="about-section-title">
             Built for both sides of the stage
           </h2>
 
-          <div className="about-sides-grid">
+          <div className="about-sides-grid" data-reveal-group>
             {/* Customers Card */}
-            <div className="about-side-card">
+            <div className="about-side-card" data-reveal>
               <div className="about-card-icon-box">
                 <Search size={22} />
               </div>
@@ -263,7 +266,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
             </div>
 
             {/* Artists Card */}
-            <div className="about-side-card">
+            <div className="about-side-card" data-reveal>
               <div className="about-card-icon-box">
                 <Mic size={22} />
               </div>
@@ -292,17 +295,17 @@ export default function AboutUs({ user, onLogout, navigate }) {
         {/* =================================================================
             SECTION 6: WHY CHOOSE TALENTHIRE (Simple, clear and secure)
             ================================================================= */}
-        <section aria-labelledby="aboutWhyTitle">
+        <section aria-labelledby="aboutWhyTitle" data-reveal>
           <span className="about-badge">Why choose TalentHire</span>
           <h2 id="aboutWhyTitle" className="about-section-title">
             Simple, clear and secure
           </h2>
 
-          <div className="about-why-grid">
+          <div className="about-why-grid" data-reveal-group>
             {WHY_CHOOSE_US.map((item, idx) => {
               const IconComp = item.icon;
               return (
-                <div key={idx} className="about-why-card">
+                <div key={idx} className="about-why-card" data-reveal>
                   <div className="about-card-icon-box">
                     <IconComp size={22} />
                   </div>
@@ -317,7 +320,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
         {/* =================================================================
             SECTION 7: CTA (Ready to get started?)
             ================================================================= */}
-        <section className="about-cta-box" aria-labelledby="aboutCtaTitle">
+        <section className="about-cta-box" aria-labelledby="aboutCtaTitle" data-reveal>
           <h2 id="aboutCtaTitle" className="about-cta-title">
             Ready to get started?
           </h2>
@@ -346,7 +349,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
         {/* =================================================================
             SECTION 8: GET IN TOUCH (Support Email only per prompt)
             ================================================================= */}
-        <section className="about-contact-section" aria-labelledby="aboutContactTitle">
+        <section className="about-contact-section" aria-labelledby="aboutContactTitle" data-reveal>
           <span className="about-badge">Contact</span>
           <h2 id="aboutContactTitle" className="about-section-title">
             Get in touch

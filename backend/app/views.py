@@ -571,11 +571,48 @@ def artist_categories(request):
     )
 
 
-def _serialize_artist_location_data(artist):
+def _compute_service_coverage_label(service_districts, states_map, state_district_counts):
+    """
+    Compute human-readable service coverage label strictly from ArtistServiceDistrict records.
+    Never uses travel_availability.
+    """
+    total_districts = len(service_districts)
+    if total_districts == 0:
+        return "Coverage not specified"
+
+    state_count = len(states_map)
+    if state_count == 1:
+        s_id, s_info = next(iter(states_map.items()))
+        d_count = len(s_info["districts"])
+        total_in_state = state_district_counts.get(s_id, 0)
+        if total_in_state > 0 and d_count >= total_in_state:
+            return f"All {s_info['name']}"
+        if d_count == 1:
+            return "1 District"
+        return f"{d_count} Districts"
+
+    all_full = all(
+        state_district_counts.get(sid, 0) > 0
+        and len(info["districts"]) >= state_district_counts[sid]
+        for sid, info in states_map.items()
+    )
+    if all_full:
+        return f"{state_count} States · All Districts"
+    return f"{state_count} States · {total_districts} Districts"
+
+
+def _serialize_artist_location_data(artist, state_district_counts=None):
     """Return structured base location and multi-state/multi-district service coverage."""
-    service_qs = artist.service_districts.select_related(
-        "district", "district__state"
-    ).order_by("district__state__name", "district__name")
+    prefetched = getattr(artist, "_prefetched_objects_cache", {})
+    if "service_districts" in prefetched:
+        service_qs = sorted(
+            artist.service_districts.all(),
+            key=lambda sd: (sd.district.state.name, sd.district.name),
+        )
+    else:
+        service_qs = artist.service_districts.select_related(
+            "district", "district__state"
+        ).order_by("district__state__name", "district__name")
 
     service_districts = []
     states_map = {}
@@ -599,6 +636,33 @@ def _serialize_artist_location_data(artist):
                 "districts": [],
             }
         states_map[s.id]["districts"].append({"id": d.id, "name": d.name})
+
+    if state_district_counts is None:
+        if states_map:
+            state_district_counts = dict(
+                State.objects.filter(id__in=states_map.keys())
+                .annotate(dist_count=models.Count("districts"))
+                .values_list("id", "dist_count")
+            )
+        else:
+            state_district_counts = {}
+
+    service_coverage_label = _compute_service_coverage_label(
+        service_districts, states_map, state_district_counts
+    )
+
+    service_states = []
+    for state_id, info in states_map.items():
+        selected_count = len(info["districts"])
+        total_in_state = state_district_counts.get(state_id, 0)
+        service_states.append(
+            {
+                **info,
+                "selected_count": selected_count,
+                "total_districts_in_state": total_in_state,
+                "is_all_districts": total_in_state > 0 and selected_count >= total_in_state,
+            }
+        )
 
     return {
         "country": {
@@ -633,7 +697,8 @@ def _serialize_artist_location_data(artist):
         else None,
         "service_districts": service_districts,
         "service_district_ids": [item["id"] for item in service_districts],
-        "service_states": list(states_map.values()),
+        "service_states": service_states,
+        "service_coverage_label": service_coverage_label,
     }
 
 
@@ -1076,7 +1141,7 @@ def _resolve_artist_featured_image(artist, request=None):
     return featured_image
 
 
-def serialize_artist_summary(artist, request=None):
+def serialize_artist_summary(artist, request=None, state_district_counts=None):
     travel_map = {
         "city": "Within my city",
         "state": "Across my state",
@@ -1155,7 +1220,7 @@ def serialize_artist_summary(artist, request=None):
         "avg_rating": avg_rating,
         "is_verified": artist.is_verified,
         "rejection_notes": getattr(artist, "rejection_notes", ""),
-        **_serialize_artist_location_data(artist),
+        **_serialize_artist_location_data(artist, state_district_counts=state_district_counts),
     }
 
 
@@ -1468,9 +1533,9 @@ def artists_list_view(request):
             )
 
     if district_obj:
-        qs = qs.filter(service_districts__district=district_obj).distinct()
+        qs = qs.filter(service_districts__district_id=district_obj.id).distinct()
     elif state_obj:
-        qs = qs.filter(service_districts__district__state=state_obj).distinct()
+        qs = qs.filter(service_districts__district__state_id=state_obj.id).distinct()
     else:
         # Legacy location search string
         location = request.GET.get("location", "").strip()
@@ -1536,6 +1601,9 @@ def artists_list_view(request):
         qs = qs.order_by("-created_at", "-id")
 
     total_count = qs.count()
+    state_district_counts = dict(
+        State.objects.annotate(dist_count=models.Count("districts")).values_list("id", "dist_count")
+    )
 
     page_param = request.GET.get("page")
     page_size_param = request.GET.get("page_size")
@@ -1553,12 +1621,18 @@ def artists_list_view(request):
         start = (page - 1) * page_size
         end = start + page_size
         paged_qs = qs[start:end]
-        artists = [serialize_artist_summary(a, request) for a in paged_qs]
+        artists = [
+            serialize_artist_summary(a, request, state_district_counts=state_district_counts)
+            for a in paged_qs
+        ]
         has_more = end < total_count
     else:
         page = 1
         page_size = total_count
-        artists = [serialize_artist_summary(a, request) for a in qs]
+        artists = [
+            serialize_artist_summary(a, request, state_district_counts=state_district_counts)
+            for a in qs
+        ]
         has_more = False
 
     # Distinct locations of active artists
@@ -2216,32 +2290,50 @@ def location_states_view(request):
 @require_GET
 def location_districts_view(request):
     """
-    Return districts belonging to a given state_id.
+    Return districts belonging to a given state_id, or search Indian districts by query `q`.
     GET /api/locations/districts/?state_id=<id>
+    GET /api/locations/districts/?q=<query>
     """
     state_id = (request.GET.get("state_id") or request.GET.get("state") or "").strip()
-    if not state_id or not state_id.isdigit():
+    q = request.GET.get("q", "").strip()
+
+    if not state_id and not q:
         return JsonResponse(
             {"error": "Valid state_id query parameter is required.", "districts": []},
             status=400,
         )
 
-    districts = (
-        District.objects.filter(state_id=int(state_id))
-        .order_by("name")
-        .values("id", "name", "state_id")
+    if state_id and not state_id.isdigit():
+        return JsonResponse(
+            {"error": "Valid state_id query parameter is required.", "districts": []},
+            status=400,
+        )
+
+    qs = District.objects.filter(state__country__code__iexact="IN")
+    if state_id:
+        qs = qs.filter(state_id=int(state_id))
+    if q:
+        qs = qs.filter(name__icontains=q)
+
+    qs = qs.select_related("state").order_by("name").annotate(
+        state_name=models.F("state__name")
     )
+    if q:
+        qs = qs[:15]
+
+    districts = qs.values("id", "name", "state_id", "state_name")
     return JsonResponse({"districts": list(districts)}, status=200)
 
 
 @require_GET
 def location_cities_view(request):
     """
-    Return cities belonging to a given district_id (or state_id).
-    GET /api/locations/cities/?district_id=<id>
+    Return cities belonging to a given district_id/state_id, or search Indian cities by `q`.
+    GET /api/locations/cities/?district_id=<id>&q=<query>
     """
     district_id = (request.GET.get("district_id") or request.GET.get("district") or "").strip()
     state_id = (request.GET.get("state_id") or request.GET.get("state") or "").strip()
+    q = request.GET.get("q", "").strip()
 
     if district_id:
         if not district_id.isdigit():
@@ -2257,13 +2349,25 @@ def location_cities_view(request):
                 status=400,
             )
         qs = City.objects.filter(state_id=int(state_id))
+    elif q:
+        qs = City.objects.filter(state__country__code__iexact="IN")
     else:
         return JsonResponse(
             {"error": "district_id or state_id query parameter is required.", "cities": []},
             status=400,
         )
 
-    cities = qs.order_by("name").values("id", "name", "district_id", "state_id")
+    if q:
+        qs = qs.filter(name__icontains=q)
+
+    qs = qs.select_related("district", "state").order_by("name").annotate(
+        district_name=models.F("district__name"),
+        state_name=models.F("state__name"),
+    )
+    if q and not district_id and not state_id:
+        qs = qs[:15]
+
+    cities = qs.values("id", "name", "district_id", "district_name", "state_id", "state_name")
     return JsonResponse({"cities": list(cities)}, status=200)
 
 

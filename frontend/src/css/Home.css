@@ -221,6 +221,75 @@
   flex-shrink: 0;
 }
 
+.hero-search-location-field {
+  position: relative;
+}
+
+.hero-loc-autocomplete {
+  position: relative;
+  width: 100%;
+}
+
+.hero-loc-dropdown {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: -8px;
+  right: -8px;
+  min-width: 240px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: #1B1B1B;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+  z-index: 60;
+  padding: 6px;
+}
+
+.hero-loc-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: #FFFFFF;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease;
+}
+
+.hero-loc-option:hover,
+.hero-loc-option.is-active {
+  background: rgba(255, 87, 34, 0.18);
+}
+
+.hero-loc-primary {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #FFFFFF;
+}
+
+.hero-loc-secondary {
+  font-size: 0.78rem;
+  color: var(--home-text-secondary);
+  white-space: nowrap;
+}
+
+.hero-loc-status {
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  color: var(--home-text-secondary);
+}
+
+.hero-loc-status.is-error {
+  color: #f87171;
+}
+
 .hero-search-btn {
   background: var(--home-orange);
   color: #FFFFFF;
@@ -1101,6 +1170,13 @@
 
   .hero-search-btn {
     width: 100%;
+  }
+
+  .hero-loc-dropdown {
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-height: 220px;
   }
 
   .hero-sub-actions {

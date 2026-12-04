@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Users,
   User,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
+import useScrollReveal from '../hooks/useScrollReveal';
 import { fetchArtists, fetchArtistCategoriesSummary, fetchPublicTeams } from '../services/authService';
 import { fetchIndianStates, fetchDistrictsByState } from '../services/locationService';
 import '../css/Artists.css';
@@ -56,6 +57,8 @@ function getFallbackPerformanceType(artist) {
 }
 
 function ArtistsList({ user, onLogout, navigate }) {
+  const revealRoot = useRef(null);
+  useScrollReveal(revealRoot);
   const [artists, setArtists] = useState([]);
   const [categories, setCategories] = useState([]);
   const [_locations, setLocations] = useState([]);
@@ -547,10 +550,10 @@ function ArtistsList({ user, onLogout, navigate }) {
     <div className="artists-container">
       <Navbar user={user} onLogout={onLogout} currentPath="/artists" navigate={navigate} />
 
-      <main className="artists-main-explore">
+      <main className="artists-main-explore" ref={revealRoot}>
         <div className="artists-content-wrapper">
           {/* 1. Page Header */}
-          <header className="explore-header-section">
+          <header className="explore-header-section" data-reveal>
             <h1 className="explore-page-title">
               {activeTab === 'teams' ? 'Explore Collaboration Teams' : 'Explore artists'}
             </h1>
@@ -864,7 +867,7 @@ function ArtistsList({ user, onLogout, navigate }) {
               </button>
             </div>
           ) : (
-            <div className="explore-artists-grid">
+            <div className="explore-artists-grid" data-reveal-group>
               {artists.map((artist) => {
                 const initialLetter = (artist.stage_name || 'A').charAt(0).toUpperCase();
                 const imageSrc = artist.featured_image || artist.profile_image;
@@ -876,6 +879,7 @@ function ArtistsList({ user, onLogout, navigate }) {
                   <article
                     key={artist.id}
                     className="artist-card-v3"
+                    data-reveal
                     onClick={() => handleCardClick(artist.id)}
                     tabIndex={0}
                     role="button"
@@ -941,12 +945,14 @@ function ArtistsList({ user, onLogout, navigate }) {
                           </svg>
                           <span>{artist.location || 'India'}</span>
                         </div>
-                        {artist.travel_availability_display && (
-                          <span className="card-travel-tag" title={`Travel availability: ${artist.travel_availability_display}`}>
+                        {artist.service_coverage_label && (
+                          <span className="card-travel-tag" title={`Service coverage: ${artist.service_coverage_label}`}>
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" />
+                              <circle cx="12" cy="12" r="10" />
+                              <line x1="2" y1="12" x2="22" y2="12" />
+                              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
                             </svg>
-                            <span>{artist.travel_availability_display}</span>
+                            <span>{artist.service_coverage_label}</span>
                           </span>
                         )}
                       </div>
@@ -1135,11 +1141,12 @@ function ArtistsList({ user, onLogout, navigate }) {
 
               {/* Teams Grid */}
               {!teamsLoading && teams.length > 0 && (
-                <section className="teams-grid-container" aria-label="Collaboration Teams List">
+                <section className="teams-grid-container" aria-label="Collaboration Teams List" data-reveal-group>
                   {teams.map((t) => (
                     <article
                       key={t.id}
                       className="team-card"
+                      data-reveal
                       onClick={() => handleViewTeam(t.id)}
                     >
                       {/* Banner Cover Image */}

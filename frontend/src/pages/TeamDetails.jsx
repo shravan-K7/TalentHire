@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Users,
   Layers,
@@ -18,6 +18,7 @@ import {
   Calendar,
 } from "lucide-react";
 import { fetchPublicTeamDetail } from "../services/authService";
+import useScrollReveal from "../hooks/useScrollReveal";
 import "../css/ArtistDetails.css";
 import "../css/ArtistCollaboration.css";
 
@@ -27,6 +28,8 @@ export default function TeamDetails({
   navigate = null,
   onLogout = null,
 }) {
+  const revealRoot = useRef(null);
+  useScrollReveal(revealRoot);
   const [team, setTeam] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -147,7 +150,7 @@ export default function TeamDetails({
   }
 
   return (
-    <main className="team-details-page-wrapper" style={{ background: "#121212", color: "#f3f4f6", minHeight: "100vh", paddingBottom: "60px" }}>
+    <main ref={revealRoot} className="team-details-page-wrapper" style={{ background: "#121212", color: "#f3f4f6", minHeight: "100vh", paddingBottom: "60px" }}>
       {/* Top Banner & Hero Section */}
       <div style={{ position: "relative", width: "100%", background: "#181818", borderBottom: "1px solid #282828" }}>
         {/* Cover Photo */}
@@ -289,7 +292,7 @@ export default function TeamDetails({
       <div style={{ maxWidth: "1200px", margin: "32px auto 0", padding: "0 24px", display: "flex", flexDirection: "column", gap: "36px" }}>
         {/* About Team */}
         {team.description && (
-          <section style={{ background: "#181818", border: "1px solid #282828", borderRadius: "12px", padding: "24px" }}>
+          <section data-reveal style={{ background: "#181818", border: "1px solid #282828", borderRadius: "12px", padding: "24px" }}>
             <h2 style={{ fontSize: "1.25rem", fontWeight: 700, color: "#fff", margin: "0 0 12px" }}>
               About {team.name}
             </h2>
@@ -300,7 +303,7 @@ export default function TeamDetails({
         )}
 
         {/* Section 1: Active Performing Members */}
-        <section>
+        <section data-reveal>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
             <h2 style={{ fontSize: "1.3rem", fontWeight: 700, color: "#fff", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
               <Users size={20} color="#FF5722" />
@@ -401,7 +404,7 @@ export default function TeamDetails({
         </section>
 
         {/* Section 2: Shared Service Coverage */}
-        <section style={{ background: "#181818", border: "1px solid #282828", borderRadius: "12px", padding: "24px" }}>
+        <section data-reveal style={{ background: "#181818", border: "1px solid #282828", borderRadius: "12px", padding: "24px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", flexWrap: "wrap", gap: "10px" }}>
             <div>
               <h2 style={{ fontSize: "1.3rem", fontWeight: 700, color: "#fff", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
@@ -457,7 +460,7 @@ export default function TeamDetails({
         </section>
 
         {/* Section 3: Combined Performance Packages (Phase 5B) */}
-        <section style={{ background: "#181818", border: "1px solid #282828", borderRadius: "12px", padding: "24px" }}>
+        <section data-reveal style={{ background: "#181818", border: "1px solid #282828", borderRadius: "12px", padding: "24px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", flexWrap: "wrap", gap: "10px" }}>
             <div>
               <h2 style={{ fontSize: "1.3rem", fontWeight: 700, color: "#fff", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
@@ -638,7 +641,7 @@ export default function TeamDetails({
         </section>
 
         {/* Section 4: Team Portfolio & Media */}
-        <section>
+        <section data-reveal>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", flexWrap: "wrap", gap: "12px" }}>
             <h2 style={{ fontSize: "1.3rem", fontWeight: 700, color: "#fff", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
               <Film size={20} color="#FF5722" />
