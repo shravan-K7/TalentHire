@@ -71,6 +71,7 @@ export default function AdminSidebar({
       title: "PLATFORM MANAGEMENT",
       items: [
         { id: "categories", label: "Artist Categories", icon: Layers },
+        { id: "teams", label: "Collaboration Teams", icon: Users },
         {
           id: "complaints",
           label: "Complaints & Disputes",

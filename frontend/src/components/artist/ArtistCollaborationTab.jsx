@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import {
   fetchCollaborationRecommendations,
+  fetchArtistCandidateSuggestions,
   fetchArtistTeams,
   createArtistTeam,
   fetchArtistTeamDetail,
@@ -208,6 +209,34 @@ export default function ArtistCollaborationTab({
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  const [candidateQuery, setCandidateQuery] = useState("");
+  const [candidates, setCandidates] = useState([]);
+  const [candidatesLoading, setCandidatesLoading] = useState(false);
+
+  useEffect(() => {
+    if (!showInviteModal || inviteForm.artistName) {
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setCandidatesLoading(true);
+      try {
+        const targetTeamId = inviteForm.teamId || selectedTeamId || teams[0]?.id || null;
+        const res = await fetchArtistCandidateSuggestions(candidateQuery, targetTeamId);
+        if (!cancelled) {
+          setCandidates(Array.isArray(res?.candidates) ? res.candidates : []);
+        }
+      } catch {
+        if (!cancelled) setCandidates([]);
+      } finally {
+        if (!cancelled) setCandidatesLoading(false);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showInviteModal, candidateQuery, inviteForm.teamId, inviteForm.artistName, selectedTeamId, teams]);
 
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [leaveForm, setLeaveForm] = useState({ newOwnerId: "", closeTeam: false });
@@ -3110,7 +3139,7 @@ export default function ArtistCollaborationTab({
               </div>
 
               <div className="collab-form-group">
-                <label className="collab-form-label">Artist Stage Name or ID *</label>
+                <label className="collab-form-label">Select Eligible Artist (Shared Service Districts Required) *</label>
                 {inviteForm.artistName ? (
                   <div
                     style={{
@@ -3145,16 +3174,93 @@ export default function ArtistCollaborationTab({
                     </button>
                   </div>
                 ) : (
-                  <input
-                    type="text"
-                    className="collab-form-input"
-                    placeholder="Enter artist ID or Stage Name..."
-                    value={inviteForm.artistId}
-                    onChange={(e) =>
-                      setInviteForm({ ...inviteForm, artistId: e.target.value })
-                    }
-                    required
-                  />
+                  <div>
+                    <input
+                      type="text"
+                      className="collab-form-input"
+                      placeholder="Search eligible artists by stage name..."
+                      value={candidateQuery}
+                      onChange={(e) => setCandidateQuery(e.target.value)}
+                    />
+                    <div
+                      style={{
+                        marginTop: "8px",
+                        maxHeight: "210px",
+                        overflowY: "auto",
+                        border: "1px solid #2c2f3a",
+                        borderRadius: "8px",
+                        background: "#15171e",
+                      }}
+                    >
+                      {candidatesLoading ? (
+                        <div style={{ padding: "12px", color: "#9aa1ad", fontSize: "0.85rem" }}>
+                          Finding artists with shared service districts...
+                        </div>
+                      ) : candidates.length === 0 ? (
+                        <div style={{ padding: "12px", color: "#9aa1ad", fontSize: "0.85rem" }}>
+                          No eligible artists match. Only verified artists who share at least one service district with you can be invited.
+                        </div>
+                      ) : (
+                        candidates.map((cand) => {
+                          const disabled = cand.is_already_member || cand.has_pending_invitation;
+                          const sharedNames = Array.isArray(cand.shared_district_names)
+                            ? cand.shared_district_names.slice(0, 4).join(", ")
+                            : "";
+                          const extraCount =
+                            (cand.shared_district_names?.length || 0) > 4
+                              ? ` +${cand.shared_district_names.length - 4} more`
+                              : "";
+                          return (
+                            <button
+                              key={cand.id}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() =>
+                                setInviteForm({
+                                  ...inviteForm,
+                                  artistId: String(cand.id),
+                                  artistName: cand.stage_name,
+                                })
+                              }
+                              style={{
+                                width: "100%",
+                                textAlign: "left",
+                                padding: "10px 12px",
+                                border: "none",
+                                borderBottom: "1px solid #232632",
+                                background: "transparent",
+                                color: disabled ? "#6f7684" : "#fff",
+                                cursor: disabled ? "not-allowed" : "pointer",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "3px",
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+                                  {cand.stage_name}{" "}
+                                  <span style={{ color: "#9aa1ad", fontWeight: 400, fontSize: "0.8rem" }}>
+                                    · {cand.category_name || "Performer"}
+                                  </span>
+                                </span>
+                                {cand.is_already_member && (
+                                  <span style={{ fontSize: "0.72rem", color: "#4ade80" }}>Already member</span>
+                                )}
+                                {cand.has_pending_invitation && !cand.is_already_member && (
+                                  <span style={{ fontSize: "0.72rem", color: "#fbbf24" }}>Pending invite</span>
+                                )}
+                              </div>
+                              {sharedNames && (
+                                <span style={{ fontSize: "0.76rem", color: "#ff8a65" }}>
+                                  Shared service districts: {sharedNames}{extraCount}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 

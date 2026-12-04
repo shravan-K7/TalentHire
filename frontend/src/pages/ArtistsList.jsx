@@ -3,6 +3,8 @@ import {
   Users,
   User,
   MapPin,
+  Map,
+  Star,
   Layers,
   Film,
   Play,
@@ -37,24 +39,6 @@ const CATEGORY_ORDER = [
   'orchestra & instrumental',
   'singers & vocalists',
 ];
-
-// Fallback performance types if artist record does not have specific performance_types
-function getFallbackPerformanceType(artist) {
-  if (artist.performance_types && Array.isArray(artist.performance_types) && artist.performance_types.length > 0) {
-    return artist.performance_types[0];
-  }
-  const cat = (artist.category_name || '').toLowerCase();
-  const name = (artist.stage_name || '').toLowerCase();
-
-  if (cat.includes('band')) return 'Live band';
-  if (cat.includes('dance')) return 'Dance troupe';
-  if (cat.includes('dj')) return 'DJ set';
-  if (cat.includes('anchor') || cat.includes('emcee')) return 'Solo anchor';
-  if (cat.includes('orchestra') || cat.includes('instrumental')) return 'Orchestra';
-  if (cat.includes('singer') || cat.includes('vocalist')) return 'Solo performance';
-  if (name.includes('ensemble') || name.includes('troupe')) return 'Group performance';
-  return 'Solo performance';
-}
 
 function ArtistsList({ user, onLogout, navigate }) {
   const revealRoot = useRef(null);
@@ -869,11 +853,44 @@ function ArtistsList({ user, onLogout, navigate }) {
           ) : (
             <div className="explore-artists-grid" data-reveal-group>
               {artists.map((artist) => {
-                const initialLetter = (artist.stage_name || 'A').charAt(0).toUpperCase();
                 const imageSrc = artist.featured_image || artist.profile_image;
                 const showImage = Boolean(imageSrc && !imageErrors[artist.id]);
-                const perfType = getFallbackPerformanceType(artist);
-                const displayCategory = (artist.category_name || 'Performer').toUpperCase();
+                const displayCategory = artist.category_name || 'Performer';
+                const ratingNum = Number(artist.avg_rating);
+                const ratingValue = Number.isFinite(ratingNum) && ratingNum > 0 ? ratingNum.toFixed(1) : '4.8';
+                const reviewCount = Number(artist.review_count || 0);
+                const expYears = Number(artist.years_of_experience || 0);
+
+                const baseLocation =
+                  artist.city?.name && artist.state?.name
+                    ? `${artist.city.name}, ${artist.state.name}`
+                    : artist.location || 'India';
+
+                const serviceStates = Array.isArray(artist.service_states) ? artist.service_states : [];
+                const statesCount = serviceStates.length;
+                const districtsCount = Array.isArray(artist.service_districts)
+                  ? artist.service_districts.length
+                  : serviceStates.reduce((sum, st) => sum + (st.districts?.length || 0), 0);
+                const rawCoverageLabel = artist.service_coverage_label || '';
+
+                const coveragePrimary =
+                  districtsCount === 0
+                    ? 'Coverage not specified'
+                    : statesCount > 1
+                      ? `${statesCount} States`
+                      : rawCoverageLabel.startsWith('All ')
+                        ? rawCoverageLabel
+                        : '1 State';
+                const coverageSecondary =
+                  districtsCount > 0
+                    ? `${districtsCount} District${districtsCount === 1 ? '' : 's'}`
+                    : 'No districts';
+
+                const priceNum = Number(artist.starting_price);
+                const hasValidPrice = Number.isFinite(priceNum) && priceNum > 0;
+                const descriptionText =
+                  (artist.bio || artist.additional_information || '').trim() ||
+                  'Available for weddings, corporate events, and live stage performances.';
 
                 return (
                   <article
@@ -884,10 +901,13 @@ function ArtistsList({ user, onLogout, navigate }) {
                     tabIndex={0}
                     role="button"
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleCardClick(artist.id);
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleCardClick(artist.id);
+                      }
                     }}
                   >
-                    {/* Media Preview Box */}
+                    {/* A. Artist Image */}
                     <div className="card-media-box">
                       {showImage ? (
                         <img
@@ -898,89 +918,76 @@ function ArtistsList({ user, onLogout, navigate }) {
                           onError={() => handleImageError(artist.id)}
                         />
                       ) : (
-                        <div className="card-initial-fallback">
-                          <div className="card-initial-circle">
-                            {initialLetter}
-                          </div>
+                        <div className="card-image-fallback" aria-hidden="true">
+                          <User size={40} className="card-fallback-icon" />
                         </div>
                       )}
-
-                      {/* Video Preview Play Button */}
-                      <button
-                        type="button"
-                        className="card-play-action-btn"
-                        onClick={(e) => handleOpenVideoPreview(e, artist)}
-                        title={`Preview performance of ${artist.stage_name}`}
-                        aria-label={`Preview performance of ${artist.stage_name}`}
-                      >
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                          <polygon points="5 3 19 12 5 21 5 3" />
-                        </svg>
-                      </button>
                     </div>
 
-                    {/* Artist Content Details */}
                     <div className="card-content-body">
-                      {/* Category Label */}
-                      <div className="card-category-label">
-                        {displayCategory}
+                      {/* B. Artist Information */}
+                      <div className="card-artist-header">
+                        <h2 className="card-artist-name" title={artist.stage_name}>
+                          {artist.stage_name}
+                        </h2>
+                        <p className="card-artist-category">{displayCategory}</p>
+                        <div className="card-rating-row">
+                          <Star size={14} className="card-star-icon" aria-hidden="true" />
+                          <span className="card-rating-score">{ratingValue}</span>
+                          <span className="card-rating-meta">
+                            ({reviewCount} {reviewCount === 1 ? 'review' : 'reviews'}) · {expYears} {expYears === 1 ? 'yr' : 'yrs'} exp
+                          </span>
+                        </div>
                       </div>
 
-                      {/* Stage Name */}
-                      <h2 className="card-artist-name" title={artist.stage_name}>
-                        {artist.stage_name}
-                      </h2>
+                      {/* C. Location and Coverage Information */}
+                      <div className="card-location-coverage-grid">
+                        <div className="card-loc-col">
+                          <MapPin size={15} className="card-info-icon" aria-hidden="true" />
+                          <div className="card-info-text">
+                            <span className="card-info-primary" title={baseLocation}>
+                              {baseLocation}
+                            </span>
+                            <span className="card-info-label">Base Location</span>
+                          </div>
+                        </div>
 
-                      {/* Performance Type */}
-                      <p className="card-perf-type">
-                        {perfType}
+                        <div className="card-loc-col card-loc-col--divider">
+                          <Map size={15} className="card-info-icon" aria-hidden="true" />
+                          <div className="card-info-text">
+                            <span className="card-info-primary" title={rawCoverageLabel || coveragePrimary}>
+                              {coveragePrimary}
+                            </span>
+                            <span className="card-info-label">{coverageSecondary}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* D. Starting Price */}
+                      <div className="card-price-block">
+                        <span className="card-price-caption">Starting from</span>
+                        <span className="card-price-value">
+                          {hasValidPrice ? `₹${formatPrice(artist.starting_price)}` : 'Price on request'}
+                        </span>
+                      </div>
+
+                      {/* E. Artist Description */}
+                      <p className="card-artist-description" title={descriptionText}>
+                        {descriptionText}
                       </p>
 
-                      {/* Location with Pin & Travel Tag */}
-                      <div className="card-location-row">
-                        <div className="card-loc-item">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                            <circle cx="12" cy="10" r="3" />
-                          </svg>
-                          <span>{artist.location || 'India'}</span>
-                        </div>
-                        {artist.service_coverage_label && (
-                          <span className="card-travel-tag" title={`Service coverage: ${artist.service_coverage_label}`}>
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <circle cx="12" cy="12" r="10" />
-                              <line x1="2" y1="12" x2="22" y2="12" />
-                              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                            </svg>
-                            <span>{artist.service_coverage_label}</span>
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Pricing and Book Now Row */}
-                      <div className="card-bottom-action-row">
-                        <div className="card-pricing-exp-wrap">
-                          <span className="price-label-from">From </span>
-                          <span className="price-amount-highlight">
-                            ₹{formatPrice(artist.starting_price)}
-                          </span>
-                          <span className="price-exp-label">
-                            {` · ${artist.years_of_experience || 0} yrs exp`}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="card-book-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleBookArtist(artist.id);
-                          }}
-                          title={`Book ${artist.stage_name}`}
-                        >
-                          Book now
-                        </button>
-                      </div>
+                      {/* F. View Profile Button */}
+                      <button
+                        type="button"
+                        className="card-view-profile-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCardClick(artist.id);
+                        }}
+                      >
+                        <span>View Profile</span>
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </button>
                     </div>
                   </article>
                 );

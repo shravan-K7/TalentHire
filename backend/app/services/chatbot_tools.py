@@ -20,15 +20,30 @@ from django.db.models import Avg, Count, Q
 from django.utils import timezone
 
 from app.services.cancellation_policy import PLATFORM_COMMISSION_PERCENT, calculate_cancellation_refund
+from app.services.collaboration_service import (
+    calculate_team_shared_service_districts,
+    find_collaboration_recommendations,
+    get_shared_service_districts,
+    is_artist_eligible_for_collaboration,
+    serialize_district_data,
+    serialize_team_booking,
+)
 from app.models import (
     ArtistAvailability,
     ArtistProfile,
+    ArtistServiceDistrict,
     Booking,
     Category,
+    CollaborationTeam,
+    CollaborationTeamMember,
+    District,
     FavoriteArtist,
     Notification,
     Payment,
     ReschedulingRequest,
+    State,
+    TeamBooking,
+    TeamBookingMemberConfirmation,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,10 +96,65 @@ def _resolve_active_artist(artist_id: Any = None, stage_name: str = "") -> tuple
     return None, matches
 
 
+def _get_artist_coverage_summary(artist: ArtistProfile) -> dict[str, Any]:
+    """Build authoritative service-area coverage from ArtistServiceDistrict."""
+    service_qs = (
+        ArtistServiceDistrict.objects.filter(artist=artist)
+        .select_related("district", "district__state")
+        .order_by("district__state__name", "district__name")
+    )
+    states_map: dict[int, dict[str, Any]] = {}
+    total_districts = 0
+    for sd in service_qs:
+        total_districts += 1
+        d = sd.district
+        s = d.state
+        if s.id not in states_map:
+            states_map[s.id] = {
+                "state_id": s.id,
+                "state_name": s.name,
+                "districts": [],
+            }
+        states_map[s.id]["districts"].append(d.name)
+
+    states_count = len(states_map)
+    if total_districts == 0:
+        coverage_label = "Coverage not specified"
+    elif states_count == 1:
+        only_state_id, only_state = next(iter(states_map.items()))
+        total_in_state = District.objects.filter(state_id=only_state_id).count()
+        if total_in_state > 0 and total_districts >= total_in_state:
+            coverage_label = f"All {only_state['state_name']}"
+        elif total_districts == 1:
+            coverage_label = "1 District"
+        else:
+            coverage_label = f"{total_districts} Districts"
+    else:
+        coverage_label = f"{states_count} States · {total_districts} Districts"
+
+    base_location = artist.location
+    if artist.city_id and artist.state_id and artist.city and artist.state:
+        base_location = f"{artist.city.name}, {artist.state.name}"
+    elif artist.district_id and artist.state_id and artist.district and artist.state:
+        base_location = f"{artist.district.name}, {artist.state.name}"
+
+    return {
+        "base_location": base_location,
+        "service_coverage_label": coverage_label,
+        "covered_states_count": states_count,
+        "covered_districts_count": total_districts,
+        "service_states": list(states_map.values()),
+        "travel_preference": artist.get_travel_availability_display(),
+    }
+
+
 def search_artists(
     query: str = "",
     category: str = "",
     location: str = "",
+    district: str = "",
+    state: str = "",
+    states: list[str] | None = None,
     min_price: float | None = None,
     max_price: float | None = None,
     verified_only: bool = False,
@@ -92,9 +162,13 @@ def search_artists(
 ) -> dict[str, Any]:
     """
     Search public active performing artists on TalentHire by keyword, category,
-    location, price range, or verification status.
+    authoritative service district/state, price range, or verification status.
     """
-    qs = ArtistProfile.objects.filter(is_active=True, user__is_active=True).select_related("category")
+    qs = (
+        ArtistProfile.objects.filter(is_active=True, user__is_active=True)
+        .select_related("category", "city", "district", "state")
+        .prefetch_related("service_districts__district__state")
+    )
 
     q_str = (query or "").strip()
     if q_str:
@@ -116,9 +190,40 @@ def search_artists(
                 Q(category__name__iexact=cat_str) | Q(category__name__icontains=cat_str)
             )
 
-    loc_str = (location or "").strip()
-    if loc_str and loc_str.lower() not in ("all", "anywhere"):
-        qs = qs.filter(location__icontains=loc_str)
+    dist_str = (district or "").strip()
+    state_str = (state or "").strip()
+    states_list = [str(s).strip() for s in (states or []) if str(s).strip()]
+
+    if dist_str:
+        if dist_str.isdigit():
+            qs = qs.filter(service_districts__district_id=int(dist_str))
+        else:
+            qs = qs.filter(service_districts__district__name__icontains=dist_str)
+    elif states_list:
+        for st_name in states_list:
+            qs = qs.filter(service_districts__district__state__name__icontains=st_name)
+    elif state_str:
+        if state_str.isdigit():
+            qs = qs.filter(service_districts__district__state_id=int(state_str))
+        else:
+            qs = qs.filter(service_districts__district__state__name__icontains=state_str)
+    else:
+        loc_str = (location or "").strip()
+        if loc_str and loc_str.lower() not in ("all", "anywhere"):
+            # Use authoritative ArtistServiceDistrict when matching District/State records exist
+            has_matching_geo = (
+                District.objects.filter(name__icontains=loc_str).exists()
+                or State.objects.filter(name__icontains=loc_str).exists()
+            )
+            if has_matching_geo:
+                qs = qs.filter(
+                    Q(service_districts__district__name__icontains=loc_str)
+                    | Q(service_districts__district__state__name__icontains=loc_str)
+                )
+            else:
+                qs = qs.filter(location__icontains=loc_str)
+
+    qs = qs.distinct()
 
     min_dec = _parse_decimal(min_price, "min_price")
     if min_dec is not None:
@@ -139,19 +244,25 @@ def search_artists(
     total_matches = qs.count()
     artists = qs.order_by("-is_verified", "-years_of_experience", "starting_price")[:safe_limit]
 
-    results = [
-        {
-            "artist_id": a.id,
-            "stage_name": a.stage_name,
-            "category": a.category.name if a.category else "",
-            "location": a.location,
-            "starting_price_inr": str(a.starting_price),
-            "years_of_experience": a.years_of_experience,
-            "is_verified": a.is_verified,
-            "travel_availability": a.get_travel_availability_display(),
-        }
-        for a in artists
-    ]
+    results = []
+    for a in artists:
+        cov = _get_artist_coverage_summary(a)
+        results.append(
+            {
+                "artist_id": a.id,
+                "stage_name": a.stage_name,
+                "category": a.category.name if a.category else "",
+                "location": cov["base_location"],
+                "base_location": cov["base_location"],
+                "service_coverage_label": cov["service_coverage_label"],
+                "covered_states_count": cov["covered_states_count"],
+                "covered_districts_count": cov["covered_districts_count"],
+                "starting_price_inr": str(a.starting_price),
+                "years_of_experience": a.years_of_experience,
+                "is_verified": a.is_verified,
+                "travel_preference": cov["travel_preference"],
+            }
+        )
 
     return {
         "total_matches": total_matches,
@@ -199,6 +310,7 @@ def get_artist_details(
         else None
     )
 
+    cov = _get_artist_coverage_summary(artist)
     return {
         "found": True,
         "artist": {
@@ -207,9 +319,14 @@ def get_artist_details(
             "category": artist.category.name if artist.category else "",
             "bio": artist.bio,
             "years_of_experience": artist.years_of_experience,
-            "location": artist.location,
+            "location": cov["base_location"],
+            "base_location": cov["base_location"],
+            "service_coverage_label": cov["service_coverage_label"],
+            "covered_states_count": cov["covered_states_count"],
+            "covered_districts_count": cov["covered_districts_count"],
+            "service_states": cov["service_states"],
             "starting_price_inr": str(artist.starting_price),
-            "travel_availability": artist.get_travel_availability_display(),
+            "travel_preference": cov["travel_preference"],
             "performance_types": artist.performance_types if isinstance(artist.performance_types, list) else [],
             "is_verified": artist.is_verified,
             "avg_rating": avg_rating,
@@ -357,6 +474,42 @@ def get_platform_policies(topic: str = "all") -> dict[str, Any]:
                 "The artist can approve or reject the requested new date from their Artist Dashboard."
             ),
         },
+        "service_coverage": {
+            "base_location": "The artist's home/base city, district, and state.",
+            "service_coverage": (
+                "The exact list of districts selected by the artist (ArtistServiceDistrict). "
+                "This is the authoritative source for where the artist accepts bookings."
+            ),
+            "travel_preference": (
+                "A general travel preference indicator only; it does NOT expand service coverage "
+                "or allow bookings outside selected service districts."
+            ),
+        },
+        "collaboration_and_team_bookings": {
+            "invitation_rule": (
+                "An artist can invite another verified active artist to a collaboration team ONLY if "
+                "their selected service districts share at least one exact district "
+                "(Artist A service district IDs ∩ Artist B service district IDs != empty). "
+                "Base location, state-only overlap, and travel preference do not qualify."
+            ),
+            "team_coverage_rule": (
+                "A team's bookable service coverage is the strict intersection of all active members' "
+                "selected service districts."
+            ),
+            "team_booking_workflow": (
+                "1) Customer books a team package in a district covered by the team's shared coverage. "
+                "2) Team owner reviews and approves/rejects first. "
+                "3) Participating members must confirm within 48 hours (48-hour member confirmation expiry). "
+                "4) Once all participating members confirm, customer has 24 hours to pay (24-hour unpaid expiry)."
+            ),
+            "contact_visibility_rules": (
+                "Only after team owner approval and all participating members' acceptance: "
+                "Customer sees ONLY the team owner's phone number; "
+                "Team owner sees customer's phone + participating artists' phones; "
+                "Participating artists see team owner + other participating artists' phones; "
+                "Non-participating team members' phone numbers are never exposed."
+            ),
+        },
     }
 
     normalized_topic = (topic or "all").strip().lower()
@@ -367,6 +520,10 @@ def get_platform_policies(topic: str = "all") -> dict[str, Any]:
         "cancellation": {"cancellation_and_refund": policies["cancellation_and_refund"]},
         "refund": {"cancellation_and_refund": policies["cancellation_and_refund"]},
         "rescheduling": {"rescheduling": policies["rescheduling"]},
+        "service_coverage": {"service_coverage": policies["service_coverage"]},
+        "location": {"service_coverage": policies["service_coverage"]},
+        "collaboration": {"collaboration_and_team_bookings": policies["collaboration_and_team_bookings"]},
+        "team_booking": {"collaboration_and_team_bookings": policies["collaboration_and_team_bookings"]},
     }
 
     if normalized_topic in topic_map:
@@ -754,6 +911,7 @@ def get_my_artist_profile(user: Any) -> dict[str, Any]:
         else None
     )
 
+    cov = _get_artist_coverage_summary(artist)
     profile: dict[str, Any] = {
         "artist_id": artist.id,
         "stage_name": artist.stage_name,
@@ -761,9 +919,14 @@ def get_my_artist_profile(user: Any) -> dict[str, Any]:
         "is_verified": artist.is_verified,
         "is_active": artist.is_active,
         "years_of_experience": artist.years_of_experience,
-        "location": artist.location,
+        "location": cov["base_location"],
+        "base_location": cov["base_location"],
+        "service_coverage_label": cov["service_coverage_label"],
+        "covered_states_count": cov["covered_states_count"],
+        "covered_districts_count": cov["covered_districts_count"],
+        "service_states": cov["service_states"],
         "starting_price_inr": str(artist.starting_price),
-        "travel_availability": artist.get_travel_availability_display(),
+        "travel_preference": cov["travel_preference"],
         "performance_types": artist.performance_types if isinstance(artist.performance_types, list) else [],
         "bio": artist.bio,
         "portfolio_count": artist.portfolio_items.count(),
@@ -1161,17 +1324,513 @@ def get_my_rescheduling_requests(
     }
 
 
+def search_collaboration_teams(
+    query: str = "",
+    district: str = "",
+    state: str = "",
+    limit: int = 5,
+) -> dict[str, Any]:
+    """
+    Search public active collaboration teams on TalentHire, filtering strictly
+    by the team's shared service-district intersection when district/state is given.
+    """
+    qs = (
+        CollaborationTeam.objects.filter(is_active=True, is_publicly_visible=True)
+        .select_related("owner", "owner__user", "category")
+        .prefetch_related("memberships__artist", "packages")
+        .order_by("-created_at")
+    )
+    q_str = (query or "").strip()
+    if q_str:
+        qs = qs.filter(
+            Q(name__icontains=q_str)
+            | Q(description__icontains=q_str)
+            | Q(category__name__icontains=q_str)
+            | Q(owner__stage_name__icontains=q_str)
+        )
+
+    dist_str = (district or "").strip().lower()
+    state_str = (state or "").strip().lower()
+    try:
+        safe_limit = max(1, min(10, int(limit or 5)))
+    except (TypeError, ValueError):
+        safe_limit = 5
+
+    matched = []
+    for team in qs:
+        districts_qs, is_eligible, _ = calculate_team_shared_service_districts(team)
+        if not is_eligible:
+            continue
+        cov = serialize_district_data(districts_qs)
+        if dist_str and not any(dist_str in d["name"].lower() for d in cov["districts"]):
+            continue
+        if state_str and not any(state_str in s["name"].lower() for s in cov["states"]):
+            continue
+        active_pkgs = [p for p in team.packages.all() if p.is_active]
+        matched.append(
+            {
+                "team_id": team.id,
+                "name": team.name,
+                "category": team.category.name if team.category else "",
+                "owner_stage_name": team.owner.stage_name,
+                "active_members_count": team.get_active_members().count(),
+                "shared_districts_count": cov["count"],
+                "shared_states": [s["name"] for s in cov["states"]],
+                "shared_districts_sample": [d["name"] for d in cov["districts"][:6]],
+                "packages_count": len(active_pkgs),
+                "starting_price_inr": str(min((p.starting_price for p in active_pkgs), default=Decimal("0.00"))) if active_pkgs else None,
+            }
+        )
+
+    return {
+        "total_matches": len(matched),
+        "returned_count": min(safe_limit, len(matched)),
+        "teams": matched[:safe_limit],
+    }
+
+
+def get_collaboration_team_details(
+    team_id: int | None = None,
+    team_name: str = "",
+) -> dict[str, Any]:
+    """Retrieve public details for an active, publicly visible collaboration team."""
+    qs = CollaborationTeam.objects.filter(is_active=True, is_publicly_visible=True).select_related(
+        "owner", "owner__user", "category"
+    )
+    team = None
+    if team_id is not None:
+        tid = _parse_positive_int(team_id, "team_id")
+        team = qs.filter(id=tid).first()
+    elif (team_name or "").strip():
+        tname = team_name.strip()
+        team = qs.filter(name__iexact=tname).first() or qs.filter(name__icontains=tname).first()
+    else:
+        raise ValueError("Provide team_id or team_name.")
+
+    if not team:
+        return {"found": False, "message": "No active public collaboration team matched that request."}
+
+    districts_qs, is_eligible, elig_reason = calculate_team_shared_service_districts(team)
+    if not is_eligible:
+        return {"found": False, "message": elig_reason or "This collaboration team is currently unavailable."}
+
+    cov = serialize_district_data(districts_qs)
+    members = [
+        {
+            "artist_id": m.artist_id,
+            "stage_name": m.artist.stage_name,
+            "category": m.artist.category.name if m.artist.category else "",
+            "role": m.role,
+        }
+        for m in team.get_active_members()
+    ]
+    packages = [
+        {
+            "package_id": p.id,
+            "name": p.name,
+            "starting_price_inr": str(p.starting_price),
+            "duration_minutes": p.duration_minutes,
+        }
+        for p in team.packages.filter(is_active=True).order_by("starting_price")
+    ]
+    return {
+        "found": True,
+        "team": {
+            "team_id": team.id,
+            "name": team.name,
+            "description": team.description,
+            "category": team.category.name if team.category else "",
+            "owner_stage_name": team.owner.stage_name,
+            "members": members,
+            "packages": packages,
+            "shared_districts_count": cov["count"],
+            "shared_states": [s["name"] for s in cov["states"]],
+            "shared_districts": [d["name"] for d in cov["districts"]],
+        },
+    }
+
+
+def get_my_team_bookings(
+    user: Any,
+    status_filter: str = "all",
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Retrieve collaboration team bookings belonging to the authenticated customer."""
+    user = _require_customer_user(user)
+    qs = TeamBooking.objects.filter(customer=user).select_related("team", "package").order_by("-created_at")
+
+    normalized = (status_filter or "all").strip().lower()
+    if normalized and normalized != "all":
+        qs = qs.filter(status=normalized)
+
+    try:
+        safe_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    total_count = qs.count()
+    items = []
+    for tb in qs[:safe_limit]:
+        items.append(
+            {
+                "team_booking_id": tb.id,
+                "team_name": tb.team.name if tb.team else "",
+                "package_name": tb.package_name,
+                "status": tb.status,
+                "status_display": tb.get_status_display(),
+                "event_type": tb.event_type,
+                "event_date": _format_kolkata_dt(tb.event_date),
+                "event_location": tb.event_location,
+                "package_price_inr": str(tb.package_price),
+            }
+        )
+    return {
+        "status_filter": normalized or "all",
+        "total_count": total_count,
+        "returned_count": len(items),
+        "team_bookings": items,
+    }
+
+
+def get_team_booking_details(
+    user: Any,
+    team_booking_id: int,
+) -> dict[str, Any]:
+    """
+    Retrieve detailed status and contact-safe info for a customer's own TeamBooking.
+    Enforces ownership and strict contact visibility rules.
+    """
+    user = _require_customer_user(user)
+    tbid = _parse_positive_int(team_booking_id, "team_booking_id")
+    tb = (
+        TeamBooking.objects.filter(id=tbid, customer=user)
+        .select_related("team", "team__owner", "team__owner__user", "package", "payment")
+        .prefetch_related("member_confirmations__artist")
+        .first()
+    )
+    if not tb:
+        return {"found": False, "message": "Team booking not found for your account."}
+
+    serialized = serialize_team_booking(tb, current_user=user)
+    owner_phone = ""
+    if serialized.get("owner_contact") and serialized["owner_contact"].get("phone"):
+        owner_phone = serialized["owner_contact"]["phone"]
+
+    return {
+        "found": True,
+        "team_booking": {
+            "team_booking_id": tb.id,
+            "team_name": serialized.get("team_name", ""),
+            "package_name": serialized.get("package_name", ""),
+            "status": serialized.get("status", ""),
+            "status_display": serialized.get("status_display", ""),
+            "event_type": serialized.get("event_type", ""),
+            "event_date": _format_kolkata_dt(tb.event_date),
+            "event_location": serialized.get("event_location", ""),
+            "package_price_inr": serialized.get("package_price", ""),
+            "payment_deadline": _format_kolkata_dt(tb.payment_deadline) if tb.payment_deadline else "",
+            "member_confirmation_deadline": (
+                _format_kolkata_dt(tb.member_confirmation_deadline)
+                if getattr(tb, "member_confirmation_deadline", None)
+                else ""
+            ),
+            "owner_phone": owner_phone or None,
+            "participating_artists": [
+                {
+                    "stage_name": p.get("stage_name", ""),
+                    "confirmation_status": p.get("status", ""),
+                }
+                for p in serialized.get("participating_artists", [])
+            ],
+        },
+    }
+
+
+def find_eligible_collaboration_partners(
+    user: Any,
+    query: str = "",
+    category: str = "",
+    check_artist_name: str = "",
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Discover verified active artists who share at least one exact ArtistServiceDistrict
+    with the authenticated artist, or explain why a specific artist is/isn't eligible.
+    """
+    artist = _require_artist_profile(user)
+    my_cov = _get_artist_coverage_summary(artist)
+
+    check_name = (check_artist_name or "").strip()
+    if check_name:
+        target, candidates = _resolve_active_artist(stage_name=check_name)
+        if not target and candidates:
+            target = candidates[0]
+        if not target:
+            inactive_target = ArtistProfile.objects.filter(stage_name__icontains=check_name).first()
+            if inactive_target:
+                return {
+                    "checked_artist": inactive_target.stage_name,
+                    "eligible": False,
+                    "reason": "Target artist is inactive or unverified.",
+                    "shared_districts": [],
+                }
+            return {
+                "checked_artist": check_name,
+                "eligible": False,
+                "reason": "No artist matched that name.",
+                "shared_districts": [],
+            }
+        if target.id == artist.id:
+            return {
+                "checked_artist": target.stage_name,
+                "eligible": False,
+                "reason": "You cannot invite yourself.",
+                "shared_districts": [],
+            }
+        if not is_artist_eligible_for_collaboration(target):
+            return {
+                "checked_artist": target.stage_name,
+                "eligible": False,
+                "reason": "Target artist must be active and verified.",
+                "shared_districts": [],
+            }
+        shared = get_shared_service_districts(artist, target)
+        shared_names = [f"{d.name} ({d.state.name})" for d in shared]
+        target_cov = _get_artist_coverage_summary(target)
+        return {
+            "checked_artist": target.stage_name,
+            "target_artist_id": target.id,
+            "target_category": target.category.name if target.category else "",
+            "target_service_coverage": target_cov["service_coverage_label"],
+            "eligible": len(shared) > 0,
+            "shared_districts_count": len(shared),
+            "shared_districts": shared_names,
+            "reason": (
+                f"Eligible: you share {len(shared)} exact service district(s)."
+                if shared
+                else "Ineligible: you do not share any exact service districts in ArtistServiceDistrict."
+            ),
+        }
+
+    try:
+        safe_limit = max(1, min(15, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    rec_res = find_collaboration_recommendations(
+        artist,
+        category=category or None,
+        search_query=query or None,
+        page=1,
+        page_size=safe_limit,
+    )
+    partners = [
+        {
+            "artist_id": c["id"],
+            "stage_name": c["stage_name"],
+            "category": c.get("category_name", ""),
+            "base_location": c.get("location", ""),
+            "starting_price_inr": str(c.get("starting_price", "")),
+            "shared_districts_count": c.get("shared_districts_count", 0),
+            "shared_districts": [f"{d['name']} ({d['state_name']})" for d in c.get("shared_districts", [])],
+        }
+        for c in rec_res.get("collaborators", [])
+    ]
+    return {
+        "my_service_coverage": my_cov["service_coverage_label"],
+        "total_eligible": rec_res.get("total_count", 0),
+        "returned_count": len(partners),
+        "eligible_partners": partners,
+        "message": rec_res.get("message", ""),
+    }
+
+
+def get_my_collaboration_teams(user: Any) -> dict[str, Any]:
+    """Retrieve collaboration teams owned by or including the authenticated artist."""
+    artist = _require_artist_profile(user)
+    member_team_ids = CollaborationTeamMember.objects.filter(
+        artist=artist,
+        status=CollaborationTeamMember.Status.ACTIVE,
+    ).values_list("team_id", flat=True)
+    teams_qs = (
+        CollaborationTeam.objects.filter(
+            Q(id__in=member_team_ids) | Q(owner=artist),
+            is_active=True,
+        )
+        .select_related("owner", "category")
+        .prefetch_related("memberships__artist")
+        .distinct()
+        .order_by("-created_at")
+    )
+    teams = []
+    for t in teams_qs:
+        districts_qs, is_eligible, elig_reason = calculate_team_shared_service_districts(t)
+        cov = serialize_district_data(districts_qs)
+        teams.append(
+            {
+                "team_id": t.id,
+                "name": t.name,
+                "is_owner": t.owner_id == artist.id,
+                "owner_stage_name": t.owner.stage_name,
+                "active_members_count": t.get_active_members().count(),
+                "pending_invites_count": t.memberships.filter(status=CollaborationTeamMember.Status.PENDING).count(),
+                "shared_districts_count": cov["count"],
+                "shared_districts": [f"{d['name']} ({d['state_name']})" for d in cov["districts"][:10]],
+                "is_eligible": is_eligible,
+                "eligibility_reason": elig_reason,
+            }
+        )
+    return {"total_count": len(teams), "teams": teams}
+
+
+def get_my_team_invitations(user: Any) -> dict[str, Any]:
+    """Retrieve pending collaboration team invitations received by the authenticated artist."""
+    artist = _require_artist_profile(user)
+    pending = (
+        CollaborationTeamMember.objects.filter(
+            artist=artist,
+            status=CollaborationTeamMember.Status.PENDING,
+            team__is_active=True,
+        )
+        .select_related("team", "team__owner", "invited_by")
+        .order_by("-created_at")
+    )
+    invitations = []
+    for m in pending:
+        shared = get_shared_service_districts(m.team.owner, artist)
+        invitations.append(
+            {
+                "invitation_id": m.id,
+                "team_id": m.team_id,
+                "team_name": m.team.name,
+                "owner_stage_name": m.team.owner.stage_name,
+                "invited_by": m.invited_by.stage_name if m.invited_by else m.team.owner.stage_name,
+                "message": m.message,
+                "shared_districts_with_owner": [f"{d.name} ({d.state.name})" for d in shared],
+            }
+        )
+    return {"total_count": len(invitations), "invitations": invitations}
+
+
+def get_artist_team_bookings(
+    user: Any,
+    status_filter: str = "all",
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Retrieve team bookings where the authenticated artist is team owner or participating member."""
+    artist = _require_artist_profile(user)
+    participating_ids = TeamBookingMemberConfirmation.objects.filter(
+        artist=artist
+    ).values_list("team_booking_id", flat=True)
+    qs = (
+        TeamBooking.objects.filter(Q(team__owner=artist) | Q(id__in=participating_ids))
+        .select_related("team", "customer")
+        .distinct()
+        .order_by("-created_at")
+    )
+    normalized = (status_filter or "all").strip().lower()
+    if normalized and normalized != "all":
+        qs = qs.filter(status=normalized)
+
+    try:
+        safe_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    items = []
+    for tb in qs[:safe_limit]:
+        conf = TeamBookingMemberConfirmation.objects.filter(team_booking=tb, artist=artist).first()
+        items.append(
+            {
+                "team_booking_id": tb.id,
+                "team_name": tb.team.name if tb.team else "",
+                "is_team_owner": tb.team.owner_id == artist.id if tb.team else False,
+                "my_confirmation_status": conf.status if conf else None,
+                "package_name": tb.package_name,
+                "status": tb.status,
+                "status_display": tb.get_status_display(),
+                "event_type": tb.event_type,
+                "event_date": _format_kolkata_dt(tb.event_date),
+                "event_location": tb.event_location,
+            }
+        )
+    return {
+        "status_filter": normalized or "all",
+        "total_count": qs.count(),
+        "returned_count": len(items),
+        "team_bookings": items,
+    }
+
+
+def get_artist_team_booking_details(
+    user: Any,
+    team_booking_id: int,
+) -> dict[str, Any]:
+    """
+    Retrieve detailed info for a TeamBooking where the artist is owner or participating member.
+    Enforces strict contact visibility rules via serialize_team_booking.
+    """
+    artist = _require_artist_profile(user)
+    tbid = _parse_positive_int(team_booking_id, "team_booking_id")
+    tb = (
+        TeamBooking.objects.filter(id=tbid)
+        .select_related("team", "team__owner", "team__owner__user", "customer", "package", "payment")
+        .prefetch_related("member_confirmations__artist")
+        .first()
+    )
+    if not tb:
+        return {"found": False, "message": "Team booking not found."}
+
+    is_owner = tb.team.owner_id == artist.id
+    is_participating = tb.member_confirmations.filter(artist=artist).exists()
+    if not is_owner and not is_participating:
+        return {"found": False, "message": "You do not have permission to view this team booking."}
+
+    serialized = serialize_team_booking(tb, current_user=user)
+    return {
+        "found": True,
+        "team_booking": {
+            "team_booking_id": tb.id,
+            "team_name": serialized.get("team_name", ""),
+            "package_name": serialized.get("package_name", ""),
+            "status": serialized.get("status", ""),
+            "status_display": serialized.get("status_display", ""),
+            "event_type": serialized.get("event_type", ""),
+            "event_date": _format_kolkata_dt(tb.event_date),
+            "event_location": serialized.get("event_location", ""),
+            "package_price_inr": serialized.get("package_price", ""),
+            "is_team_owner": is_owner,
+            "is_participating": is_participating,
+            "customer_name": serialized.get("customer", {}).get("name", ""),
+            "customer_phone": serialized.get("customer", {}).get("phone") or None,
+            "owner_phone": (serialized.get("owner_contact") or {}).get("phone") or None,
+            "participating_artists": [
+                {
+                    "stage_name": p.get("stage_name", ""),
+                    "confirmation_status": p.get("status", ""),
+                    "phone": p.get("phone") or None,
+                }
+                for p in serialized.get("participating_artists", [])
+            ],
+        },
+    }
+
+
 PUBLIC_TOOL_REGISTRY = {
     "search_artists": search_artists,
     "get_artist_details": get_artist_details,
     "check_artist_availability": check_artist_availability,
     "get_categories": get_categories,
     "get_platform_policies": get_platform_policies,
+    "search_collaboration_teams": search_collaboration_teams,
+    "get_collaboration_team_details": get_collaboration_team_details,
 }
 
 CUSTOMER_TOOL_REGISTRY = {
     "get_my_bookings": get_my_bookings,
     "get_booking_details": get_booking_details,
+    "get_my_team_bookings": get_my_team_bookings,
+    "get_team_booking_details": get_team_booking_details,
     "get_my_payment_status": get_my_payment_status,
     "get_cancellation_refund_details": get_cancellation_refund_details,
     "get_my_favorites": get_my_favorites,
@@ -1185,6 +1844,11 @@ ARTIST_TOOL_REGISTRY = {
     "get_my_earnings": get_my_earnings,
     "get_my_availability": get_my_availability,
     "get_my_rescheduling_requests": get_my_rescheduling_requests,
+    "find_eligible_collaboration_partners": find_eligible_collaboration_partners,
+    "get_my_collaboration_teams": get_my_collaboration_teams,
+    "get_my_team_invitations": get_my_team_invitations,
+    "get_artist_team_bookings": get_artist_team_bookings,
+    "get_artist_team_booking_details": get_artist_team_booking_details,
 }
 
 TOOL_REGISTRY = {

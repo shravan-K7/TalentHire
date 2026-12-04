@@ -43,6 +43,9 @@ from app.models import (
     ChatMessage,
     ChatSession,
     ChatbotErrorLog,
+    CollaborationPackage,
+    CollaborationTeam,
+    CollaborationTeamMember,
     CustomerProfile,
     Notification,
     Payment,
@@ -2008,4 +2011,252 @@ def admin_support_ticket_status_view(request, ticket_id):
             ticket, viewer_user=request.user, include_messages=True, request=request
         ),
     })
+
+
+# ============================================================================
+# COLLABORATION TEAMS MANAGEMENT
+# ============================================================================
+
+@require_GET
+@admin_required
+def admin_teams_list_view(request):
+    """
+    List all collaboration teams for admin inspection and moderation.
+    Supports ?search=, ?status=all|active|inactive|public|hidden, ?page=, ?page_size=.
+    """
+    from app.services.collaboration_service import (
+        calculate_team_shared_service_districts,
+        serialize_district_data,
+    )
+
+    search = (request.GET.get("search") or "").strip()
+    status_filter = (request.GET.get("status") or "all").strip().lower()
+    try:
+        page = max(1, int(request.GET.get("page") or 1))
+    except ValueError:
+        page = 1
+    try:
+        page_size = max(1, min(100, int(request.GET.get("page_size") or 20)))
+    except ValueError:
+        page_size = 20
+
+    qs = (
+        CollaborationTeam.objects.select_related(
+            "owner", "owner__user", "owner__category", "category"
+        )
+        .prefetch_related(
+            "memberships__artist__category",
+            "memberships__artist__user",
+            "packages",
+        )
+        .order_by("-created_at")
+    )
+
+    if search:
+        qs = qs.filter(
+            Q(name__icontains=search)
+            | Q(description__icontains=search)
+            | Q(owner__stage_name__icontains=search)
+            | Q(owner__user__username__icontains=search)
+        )
+
+    if status_filter == "active":
+        qs = qs.filter(is_active=True)
+    elif status_filter == "inactive":
+        qs = qs.filter(is_active=False)
+    elif status_filter == "public":
+        qs = qs.filter(is_active=True, is_publicly_visible=True)
+    elif status_filter == "hidden":
+        qs = qs.filter(is_publicly_visible=False)
+
+    total_count = qs.count()
+    start = (page - 1) * page_size
+    paged_teams = list(qs[start : start + page_size])
+
+    all_teams_qs = CollaborationTeam.objects.all()
+    summary = {
+        "total": all_teams_qs.count(),
+        "active": all_teams_qs.filter(is_active=True).count(),
+        "inactive": all_teams_qs.filter(is_active=False).count(),
+        "publicly_visible": all_teams_qs.filter(is_active=True, is_publicly_visible=True).count(),
+    }
+
+    teams_data = []
+    for team in paged_teams:
+        memberships = list(team.memberships.all())
+        active_count = sum(1 for m in memberships if m.status == CollaborationTeamMember.Status.ACTIVE)
+        pending_count = sum(1 for m in memberships if m.status == CollaborationTeamMember.Status.PENDING)
+        districts_qs, is_eligible, elig_reason = calculate_team_shared_service_districts(team)
+        shared_cov = serialize_district_data(districts_qs)
+        shared_label = (
+            f"{shared_cov['count']} district{'s' if shared_cov['count'] != 1 else ''}"
+            if shared_cov["count"] > 0
+            else "No common service coverage"
+        )
+
+        teams_data.append(
+            {
+                "id": team.id,
+                "name": team.name,
+                "description": team.description,
+                "category_name": team.category.name if team.category else (
+                    team.owner.category.name if team.owner and team.owner.category else "Collaboration Team"
+                ),
+                "is_active": team.is_active,
+                "is_publicly_visible": team.is_publicly_visible,
+                "is_eligible": is_eligible,
+                "eligibility_reason": elig_reason,
+                "created_at": team.created_at.strftime("%b %d, %Y") if team.created_at else "",
+                "owner": {
+                    "id": team.owner.id,
+                    "stage_name": team.owner.stage_name,
+                    "username": team.owner.user.username if team.owner.user else "",
+                    "category_name": team.owner.category.name if team.owner.category else "",
+                },
+                "active_members_count": active_count,
+                "pending_invites_count": pending_count,
+                "packages_count": team.packages.filter(is_active=True).count(),
+                "bookings_count": team.bookings.count(),
+                "shared_coverage": {
+                    "count": shared_cov["count"],
+                    "label": shared_label,
+                    "states": [s["name"] for s in shared_cov.get("states", [])],
+                },
+            }
+        )
+
+    return JsonResponse(
+        {
+            "teams": teams_data,
+            "total_count": total_count,
+            "page": page,
+            "page_size": page_size,
+            "summary": summary,
+        }
+    )
+
+
+@require_GET
+@admin_required
+def admin_team_detail_view(request, team_id):
+    """Return detailed team info, all memberships/invitations, shared coverage, and packages for admin."""
+    from app.services.collaboration_service import (
+        calculate_team_shared_service_districts,
+        serialize_district_data,
+    )
+
+    team = (
+        CollaborationTeam.objects.filter(id=team_id)
+        .select_related("owner", "owner__user", "owner__category", "category")
+        .prefetch_related(
+            "memberships__artist__category",
+            "memberships__artist__user",
+            "memberships__invited_by",
+            "packages",
+        )
+        .first()
+    )
+    if not team:
+        return JsonResponse({"error": "Collaboration team not found."}, status=404)
+
+    districts_qs, is_eligible, elig_reason = calculate_team_shared_service_districts(team)
+    shared_cov = serialize_district_data(districts_qs)
+    shared_cov["message"] = (
+        f"{shared_cov['count']} district{'s' if shared_cov['count'] != 1 else ''} across {len(shared_cov.get('states', []))} state{'s' if len(shared_cov.get('states', [])) != 1 else ''}"
+        if shared_cov["count"] > 0
+        else "No common service coverage"
+    )
+
+    members_data = []
+    for m in team.memberships.all().order_by("role", "created_at"):
+        members_data.append(
+            {
+                "id": m.id,
+                "artist_id": m.artist_id,
+                "stage_name": m.artist.stage_name,
+                "username": m.artist.user.username if m.artist.user else "",
+                "category_name": m.artist.category.name if m.artist.category else "",
+                "role": m.role,
+                "status": m.status,
+                "invited_by": m.invited_by.stage_name if m.invited_by else None,
+                "message": m.message,
+                "created_at": m.created_at.strftime("%b %d, %Y") if m.created_at else "",
+                "joined_at": m.joined_at.strftime("%b %d, %Y") if m.joined_at else None,
+            }
+        )
+
+    packages_data = [
+        {
+            "id": p.id,
+            "name": p.name,
+            "starting_price": str(p.starting_price),
+            "duration_minutes": p.duration_minutes,
+            "is_active": p.is_active,
+        }
+        for p in team.packages.all().order_by("-created_at")
+    ]
+
+    return JsonResponse(
+        {
+            "team": {
+                "id": team.id,
+                "name": team.name,
+                "description": team.description,
+                "category_name": team.category.name if team.category else (
+                    team.owner.category.name if team.owner and team.owner.category else "Collaboration Team"
+                ),
+                "is_active": team.is_active,
+                "is_publicly_visible": team.is_publicly_visible,
+                "is_eligible": is_eligible,
+                "eligibility_reason": elig_reason,
+                "created_at": team.created_at.strftime("%b %d, %Y") if team.created_at else "",
+                "owner": {
+                    "id": team.owner.id,
+                    "stage_name": team.owner.stage_name,
+                    "username": team.owner.user.username if team.owner.user else "",
+                },
+                "members": members_data,
+                "packages": packages_data,
+                "bookings_count": team.bookings.count(),
+                "shared_coverage": shared_cov,
+            }
+        }
+    )
+
+
+@csrf_protect
+@require_POST
+@admin_required
+def admin_team_toggle_status_view(request, team_id):
+    """Toggle a collaboration team's active status or public visibility."""
+    team = CollaborationTeam.objects.filter(id=team_id).first()
+    if not team:
+        return JsonResponse({"error": "Collaboration team not found."}, status=404)
+
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+
+    action = (data.get("action") or "toggle_active").strip().lower()
+    if action == "toggle_active":
+        team.is_active = not team.is_active
+        team.save(update_fields=["is_active", "updated_at"])
+        msg = f"Team '{team.name}' has been {'activated' if team.is_active else 'suspended'}."
+    elif action == "toggle_visibility":
+        team.is_publicly_visible = not team.is_publicly_visible
+        team.save(update_fields=["is_publicly_visible", "updated_at"])
+        msg = f"Team '{team.name}' is now {'publicly visible' if team.is_publicly_visible else 'hidden from public discovery'}."
+    else:
+        return JsonResponse({"error": "Invalid action. Expected 'toggle_active' or 'toggle_visibility'."}, status=400)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "message": msg,
+            "is_active": team.is_active,
+            "is_publicly_visible": team.is_publicly_visible,
+        }
+    )
+
 

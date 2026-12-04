@@ -356,3 +356,38 @@ export async function updateAdminSupportTicketStatus(ticketId, status) {
   return handleResponse(response);
 }
 
+// 11. Collaboration Teams Management
+export async function fetchAdminTeams({ search = '', status = 'all', page = 1, pageSize = 20 } = {}) {
+  const params = new URLSearchParams({
+    search,
+    status,
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  const response = await fetch(`${BASE_URL}/teams/?${params.toString()}`, {
+    credentials: 'include',
+  });
+  return handleResponse(response);
+}
+
+export async function fetchAdminTeamDetail(teamId) {
+  const response = await fetch(`${BASE_URL}/teams/${teamId}/`, {
+    credentials: 'include',
+  });
+  return handleResponse(response);
+}
+
+export async function toggleAdminTeamStatus(teamId, action = 'toggle_active') {
+  const csrfToken = await getCsrfToken();
+  const response = await fetch(`${BASE_URL}/teams/${teamId}/toggle-status/`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': csrfToken,
+    },
+    body: JSON.stringify({ action }),
+  });
+  return handleResponse(response);
+}
+

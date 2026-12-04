@@ -36,6 +36,11 @@ urlpatterns = [
     path("categories/create/", admin_views.admin_category_create_view, name="admin_category_create"),
     path("categories/<int:category_id>/edit/", admin_views.admin_category_edit_view, name="admin_category_edit"),
 
+    # Collaboration Teams Management
+    path("teams/", admin_views.admin_teams_list_view, name="admin_teams_list"),
+    path("teams/<int:team_id>/", admin_views.admin_team_detail_view, name="admin_team_detail"),
+    path("teams/<int:team_id>/toggle-status/", admin_views.admin_team_toggle_status_view, name="admin_team_toggle_status"),
+
     # Complaints & Disputes
     path("complaints/", admin_views.admin_complaints_list_view, name="admin_complaints_list"),
     path("complaints/<int:complaint_id>/resolve/", admin_views.admin_complaint_resolve_view, name="admin_complaint_resolve"),

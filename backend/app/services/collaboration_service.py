@@ -158,6 +158,31 @@ def calculate_shared_service_districts(members, only_eligible=True):
     ).order_by("state__name", "name")
 
 
+def get_shared_service_districts(artist_a, artist_b):
+    """
+    Return the ordered list of District instances shared by artist_a and artist_b
+    strictly based on ArtistServiceDistrict records.
+    """
+    if not artist_a or not artist_b or artist_a.id == artist_b.id:
+        return []
+    a_ids = set(
+        ArtistServiceDistrict.objects.filter(artist=artist_a).values_list("district_id", flat=True)
+    )
+    if not a_ids:
+        return []
+    b_ids = set(
+        ArtistServiceDistrict.objects.filter(artist=artist_b).values_list("district_id", flat=True)
+    )
+    shared_ids = a_ids & b_ids
+    if not shared_ids:
+        return []
+    return list(
+        District.objects.filter(id__in=shared_ids)
+        .select_related("state")
+        .order_by("state__name", "name")
+    )
+
+
 def serialize_district_data(district_qs):
     """
     Serializes a queryset or list of District objects into a structured dictionary

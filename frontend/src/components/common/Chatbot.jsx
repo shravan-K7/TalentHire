@@ -102,26 +102,27 @@ const ROLE_CONFIG = {
   customer: {
     subtitle: "Customer AI Assistant",
     welcome:
-      "Hi! I'm the TalentHire AI Assistant. Ask me about finding performing artists, checking availability, your bookings, payments, favorites, or cancellation policies.",
+      "Hi! I'm the TalentHire AI Assistant. Ask me about finding artists by service district or state, collaboration teams, checking availability, your bookings, payments, or cancellation policies.",
     suggestions: [
+      "Find DJs available in Kannur",
+      "Find artists covering both Kerala and Karnataka",
+      "How can I book a collaboration team?",
       "Show my upcoming bookings",
       "Check my payment status",
-      "Show my favorite artists",
       "Explain my cancellation policy",
-      "Show my notifications",
     ],
   },
   artist: {
     subtitle: "Artist AI Assistant",
     welcome:
-      "Hi! I'm the TalentHire AI Assistant for Performing Artists. Ask me about incoming booking requests, your upcoming shows, earnings, profile verification, availability, or rescheduling requests.",
+      "Hi! I'm the TalentHire AI Assistant for Performing Artists. Ask me about your service coverage, eligible collaboration partners, team invitations, team bookings, incoming requests, or earnings.",
     suggestions: [
+      "Which artists can I invite to my team?",
+      "How many states do I cover?",
+      "How does team booking approval work?",
       "Show my pending booking requests",
-      "Show my upcoming bookings",
       "How much have I earned?",
-      "Is my profile verified?",
       "Show my availability",
-      "Do I have any pending rescheduling requests?",
     ],
   },
 };

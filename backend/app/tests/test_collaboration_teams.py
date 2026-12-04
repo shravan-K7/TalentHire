@@ -356,6 +356,7 @@ class CollaborationTeamManagementTests(TestCase):
             is_verified=True,
             is_active=True,
         )
+        ArtistServiceDistrict.objects.create(artist=a_target, district=self.d_kozhikode)
 
         res_by_user_id = self.client.post(
             f"/api/artist/teams/{team.id}/invite/",
@@ -366,14 +367,14 @@ class CollaborationTeamManagementTests(TestCase):
         # Verify mapped to ArtistProfile, NOT confused with User ID
         self.assertEqual(res_by_user_id.json()["artist_id"], a_target.id)
 
-        # 2. Invite DJ using Stage Name "DJ Rex"
+        # 2. Invite Dancer using Stage Name "Dancer Maya" (shares Kozhikode)
         res_by_name = self.client.post(
             f"/api/artist/teams/{team.id}/invite/",
-            data=json.dumps({"artist_id": "DJ Rex", "message": "Inviting via stage name"}),
+            data=json.dumps({"artist_id": "Dancer Maya", "message": "Inviting via stage name"}),
             content_type="application/json",
         )
         self.assertEqual(res_by_name.status_code, 201)
-        self.assertEqual(res_by_name.json()["artist_id"], self.a_dj.id)
+        self.assertEqual(res_by_name.json()["artist_id"], self.a_dancer.id)
 
     def test_declining_invitation_does_not_add_to_my_teams(self):
         """
@@ -385,17 +386,17 @@ class CollaborationTeamManagementTests(TestCase):
             team=team, artist=self.a_singer, role="owner", status="active"
         )
 
-        # Invite DJ
+        # Invite Dancer (shares Kozhikode)
         inv_res = self.client.post(
             f"/api/artist/teams/{team.id}/invite/",
-            data=json.dumps({"artist_id": self.a_dj.id, "message": "Join and test decline"}),
+            data=json.dumps({"artist_id": self.a_dancer.id, "message": "Join and test decline"}),
             content_type="application/json",
         )
         self.assertEqual(inv_res.status_code, 201)
         inv_id = inv_res.json()["invitation_id"]
 
-        # DJ declines
-        self.client.force_login(self.u_dj)
+        # Dancer declines
+        self.client.force_login(self.u_dancer)
         decline_res = self.client.post(
             f"/api/artist/teams/invitations/{inv_id}/respond/",
             data=json.dumps({"action": "decline"}),
@@ -404,12 +405,12 @@ class CollaborationTeamManagementTests(TestCase):
         self.assertEqual(decline_res.status_code, 200)
         self.assertEqual(decline_res.json()["status"], "declined")
 
-        # DJ checks My Teams -> 0 teams
+        # Dancer checks My Teams -> 0 teams
         my_teams = self.client.get("/api/artist/teams/").json()
         self.assertEqual(my_teams["count"], 0)
         self.assertEqual(len(my_teams["teams"]), 0)
 
-        # DJ checks received invitations -> 0 pending
+        # Dancer checks received invitations -> 0 pending
         invs = self.client.get("/api/artist/teams/invitations/").json()
         self.assertEqual(invs["count"], 0)
 
@@ -573,9 +574,9 @@ class CollaborationTeamManagementTests(TestCase):
         self.assertTrue("candidates" in data)
         stage_names = [c["stage_name"] for c in data["candidates"]]
 
-        # Should find dancer and DJ
+        # Should find Dancer Maya (shares Kozhikode) and exclude DJ Rex (disjoint Bengaluru)
         self.assertIn("Dancer Maya", stage_names)
-        self.assertIn("DJ Rex", stage_names)
+        self.assertNotIn("DJ Rex", stage_names)
         # Should not include self
         self.assertNotIn("Singer Soul", stage_names)
 
@@ -596,9 +597,27 @@ class CollaborationTeamManagementTests(TestCase):
         CollaborationTeamMember.objects.create(
             team=team, artist=self.a_dancer, role="member", status="active"
         )
-        # DJ has a pending invitation
+        # Create an eligible artist sharing Kannur with Singer Soul for pending invitation flag test
+        u_drummer = User.objects.create_user(
+            username="drummer_dev", email="drummer_dev@example.com", password="password123"
+        )
+        a_drummer = ArtistProfile.objects.create(
+            user=u_drummer,
+            stage_name="Drummer Dev",
+            category=self.cat_dj,
+            country=self.india,
+            state=self.kerala,
+            district=self.d_kannur,
+            location="Kannur, Kerala",
+            starting_price=Decimal("20000.00"),
+            is_verified=True,
+            is_active=True,
+        )
+        ArtistServiceDistrict.objects.create(artist=a_drummer, district=self.d_kannur)
+
+        # Drummer has a pending invitation
         CollaborationTeamMember.objects.create(
-            team=team, artist=self.a_dj, role="member", status="pending", invited_by=self.a_singer
+            team=team, artist=a_drummer, role="member", status="pending", invited_by=self.a_singer
         )
 
         self.client.force_login(self.u_singer)
@@ -609,8 +628,9 @@ class CollaborationTeamManagementTests(TestCase):
         self.assertTrue(candidates[self.a_dancer.id]["is_already_member"])
         self.assertFalse(candidates[self.a_dancer.id]["has_pending_invitation"])
 
-        self.assertFalse(candidates[self.a_dj.id]["is_already_member"])
-        self.assertTrue(candidates[self.a_dj.id]["has_pending_invitation"])
+        self.assertFalse(candidates[a_drummer.id]["is_already_member"])
+        self.assertTrue(candidates[a_drummer.id]["has_pending_invitation"])
+        self.assertNotIn(self.a_dj.id, candidates)
 
     def test_artist_candidate_suggestions_unauthenticated(self):
         """Unauthenticated requests are rejected."""

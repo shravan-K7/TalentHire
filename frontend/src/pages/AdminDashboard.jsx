@@ -7,6 +7,7 @@ import AdminVerificationsView from "../components/admin/AdminVerificationsView";
 import AdminBookingsView from "../components/admin/AdminBookingsView";
 import AdminFinanceView from "../components/admin/AdminFinanceView";
 import AdminCategoriesView from "../components/admin/AdminCategoriesView";
+import AdminTeamsView from "../components/admin/AdminTeamsView";
 import AdminComplaintsView from "../components/admin/AdminComplaintsView";
 import AdminSupportView from "../components/admin/AdminSupportView";
 import AdminReviewsView from "../components/admin/AdminReviewsView";
@@ -31,6 +32,7 @@ const VALID_ADMIN_SECTIONS = new Set([
   "commission",
   "refunds",
   "categories",
+  "teams",
   "complaints",
   "support-management",
   "reviews",
@@ -243,6 +245,10 @@ export default function AdminDashboard({ user, onLogout, navigate }) {
 
           {currentSection === "categories" && (
             <AdminCategoriesView />
+          )}
+
+          {currentSection === "teams" && (
+            <AdminTeamsView />
           )}
 
           {currentSection === "complaints" && (

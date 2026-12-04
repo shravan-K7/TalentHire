@@ -1184,7 +1184,7 @@ def serialize_artist_summary(artist, request=None, state_district_counts=None):
             "youtube_id": extract_youtube_id(v_url),
         }
 
-    # Rating resolution
+    # Rating & review count resolution
     avg_rating = getattr(artist, "avg_rating", None)
     if avg_rating is None:
         agg = artist.reviews.aggregate(models.Avg("rating"))
@@ -1193,6 +1193,10 @@ def serialize_artist_summary(artist, request=None, state_district_counts=None):
         avg_rating = round(float(avg_rating), 1)
     else:
         avg_rating = 4.8
+
+    review_count = getattr(artist, "review_count", None)
+    if review_count is None:
+        review_count = artist.reviews.count()
 
     return {
         "id": artist.id,
@@ -1218,6 +1222,7 @@ def serialize_artist_summary(artist, request=None, state_district_counts=None):
         "has_video": bool(video_preview),
         "video_preview": video_preview,
         "avg_rating": avg_rating,
+        "review_count": int(review_count or 0),
         "is_verified": artist.is_verified,
         "rejection_notes": getattr(artist, "rejection_notes", ""),
         **_serialize_artist_location_data(artist, state_district_counts=state_district_counts),
@@ -1453,6 +1458,10 @@ def artists_list_view(request):
         ArtistProfile.objects.filter(is_active=True, user__is_active=True)
         .select_related("category", "country", "state", "district", "city")
         .prefetch_related("service_districts__district__state")
+        .annotate(
+            avg_rating=models.Avg("reviews__rating"),
+            review_count=models.Count("reviews", distinct=True),
+        )
     )
 
     search = request.GET.get("search", "").strip()
@@ -1587,7 +1596,7 @@ def artists_list_view(request):
     elif sort in ("price_desc", "price_high_low", "price_high_to_low"):
         qs = qs.order_by("-starting_price", "-created_at")
     elif sort in ("highest_rated", "rating", "rated"):
-        qs = qs.annotate(avg_rating=models.Avg("reviews__rating")).order_by(
+        qs = qs.order_by(
             models.F("avg_rating").desc(nulls_last=True),
             "-years_of_experience",
             "-created_at",
@@ -8246,7 +8255,13 @@ def artist_candidate_suggestions_view(request, team_id=None):
         )
 
     from django.db.models import Case, When, Value, IntegerField
-    from .models import ArtistProfile, CollaborationTeam, CollaborationTeamMember
+    from .models import ArtistProfile, ArtistServiceDistrict, CollaborationTeam, CollaborationTeamMember
+
+    caller_district_ids = set(
+        ArtistServiceDistrict.objects.filter(artist=caller_artist).values_list("district_id", flat=True)
+    )
+    if not caller_district_ids:
+        return JsonResponse({"candidates": [], "count": 0})
 
     resolved_team_id = team_id or request.GET.get("team_id")
     team = None
@@ -8269,9 +8284,16 @@ def artist_candidate_suggestions_view(request, team_id=None):
     query = request.GET.get("q", "").strip()
 
     qs = (
-        ArtistProfile.objects.filter(is_active=True, is_verified=True, user__is_active=True)
+        ArtistProfile.objects.filter(
+            is_active=True,
+            is_verified=True,
+            user__is_active=True,
+            service_districts__district_id__in=caller_district_ids,
+        )
         .exclude(id=caller_artist.id)
         .select_related("category", "district", "state", "user")
+        .prefetch_related("service_districts__district__state")
+        .distinct()
     )
 
     if query:
@@ -8319,6 +8341,20 @@ def artist_candidate_suggestions_view(request, team_id=None):
             location_parts.append(art.state.name)
         location = ", ".join(location_parts)
 
+        shared_districts = sorted(
+            [
+                {
+                    "id": sd.district_id,
+                    "name": sd.district.name,
+                    "state_id": sd.district.state_id,
+                    "state_name": sd.district.state.name,
+                }
+                for sd in art.service_districts.all()
+                if sd.district_id in caller_district_ids
+            ],
+            key=lambda d: (d["state_name"], d["name"]),
+        )
+
         results.append(
             {
                 "id": art.id,
@@ -8327,6 +8363,9 @@ def artist_candidate_suggestions_view(request, team_id=None):
                 "category_name": art.category.name if art.category else "",
                 "profile_image": profile_img,
                 "location": location,
+                "shared_districts": shared_districts,
+                "shared_district_names": [d["name"] for d in shared_districts],
+                "shared_districts_count": len(shared_districts),
                 "is_already_member": art.id in active_member_ids,
                 "has_pending_invitation": art.id in pending_member_ids,
             }
@@ -8358,7 +8397,10 @@ def artist_team_invite_view(request, team_id):
         )
 
     from .models import CollaborationTeam, CollaborationTeamMember, Notification
-    from .services.collaboration_service import is_artist_eligible_for_collaboration
+    from .services.collaboration_service import (
+        get_shared_service_districts,
+        is_artist_eligible_for_collaboration,
+    )
 
     team = CollaborationTeam.objects.filter(id=team_id, is_active=True).first()
     if not team:
@@ -8437,6 +8479,15 @@ def artist_team_invite_view(request, team_id):
         return JsonResponse(
             {
                 "error": f"Artist '{target_artist.stage_name}' is currently inactive or pending verification and cannot be invited."
+            },
+            status=400,
+        )
+
+    shared_districts = get_shared_service_districts(caller_artist, target_artist)
+    if not shared_districts:
+        return JsonResponse(
+            {
+                "error": f"'{target_artist.stage_name}' does not share any service districts with you and cannot be invited."
             },
             status=400,
         )
