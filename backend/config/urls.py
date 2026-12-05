@@ -103,6 +103,10 @@ urlpatterns = [
     path("api/chat/message/", views.chat_message_view, name="api_chat_message"),
     path("api/chat/history/", views.chat_history_view, name="api_chat_history"),
     path("api/chat/reset/", views.chat_reset_view, name="api_chat_reset"),
+    # Contact Us API Endpoints
+    path("api/contact/info/", views.contact_info_view, name="api_contact_info"),
+    path("api/contact/submit/", views.contact_submit_view, name="api_contact_submit"),
+    path("api/contact/my-submissions/", views.my_contact_submissions_view, name="api_my_contact_submissions"),
 ]
 
 if settings.DEBUG:

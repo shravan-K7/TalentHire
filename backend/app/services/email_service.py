@@ -183,3 +183,69 @@ def send_welcome_email(user, role: str) -> Tuple[bool, Optional[str]]:
         html_message=html_body,
         fail_silently=True,
     )
+
+
+def send_contact_acknowledgement_email(contact_msg) -> Tuple[bool, Optional[str]]:
+    """Send an acknowledgement email to the Contact Us submitter with their reference number."""
+    subject = f"TalentHire Enquiry Received [{contact_msg.reference_number}]"
+    plain_body = (
+        f"Hi {contact_msg.full_name},\n\n"
+        "Thank you for contacting TalentHire. We have received your enquiry and our team will review it shortly.\n\n"
+        f"Reference Number: {contact_msg.reference_number}\n"
+        f"Category: {contact_msg.get_category_display()}\n"
+        f"Status: {contact_msg.get_status_display()}\n\n"
+        "Your Message:\n"
+        f"{contact_msg.message}\n\n"
+        "Please keep your reference number for future correspondence.\n"
+        "— TalentHire Support"
+    )
+    return send_email(
+        subject=subject,
+        recipient_list=[contact_msg.email],
+        message=plain_body,
+        fail_silently=True,
+    )
+
+
+def send_contact_admin_notification_email(contact_msg) -> Tuple[bool, Optional[str]]:
+    """Notify configured admin/support email about a new Contact Us submission."""
+    admin_email = (
+        getattr(settings, "TALENTHIRE_ADMIN_NOTIFICATION_EMAIL", "")
+        or getattr(settings, "TALENTHIRE_SUPPORT_EMAIL", "")
+    )
+    if not admin_email:
+        return False, "No admin notification email configured."
+
+    subject = f"[Contact Us] {contact_msg.get_category_display()} ({contact_msg.reference_number})"
+    plain_body = (
+        "A new Contact Us enquiry has been submitted on TalentHire.\n\n"
+        f"Reference Number: {contact_msg.reference_number}\n"
+        f"From: {contact_msg.full_name} <{contact_msg.email}>\n"
+        f"Category: {contact_msg.get_category_display()}\n\n"
+        "Message:\n"
+        f"{contact_msg.message}\n"
+    )
+    return send_email(
+        subject=subject,
+        recipient_list=[admin_email],
+        message=plain_body,
+        fail_silently=True,
+    )
+
+
+def send_contact_admin_response_email(contact_msg) -> Tuple[bool, Optional[str]]:
+    """Send an administrator's response to the Contact Us submitter."""
+    subject = f"Re: TalentHire Enquiry [{contact_msg.reference_number}]"
+    plain_body = (
+        f"Hi {contact_msg.full_name},\n\n"
+        f"Here is an update from TalentHire Support regarding your enquiry ({contact_msg.reference_number}):\n\n"
+        f"{contact_msg.admin_response}\n\n"
+        f"Current Status: {contact_msg.get_status_display()}\n"
+        "— TalentHire Support"
+    )
+    return send_email(
+        subject=subject,
+        recipient_list=[contact_msg.email],
+        message=plain_body,
+        fail_silently=True,
+    )

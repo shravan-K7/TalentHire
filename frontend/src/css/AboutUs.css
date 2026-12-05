@@ -13,7 +13,7 @@
   background-color: #0E0E10;
   color: #FFFFFF;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  overflow-x: hidden;
+  overflow-x: clip;
   box-sizing: border-box;
 }
 

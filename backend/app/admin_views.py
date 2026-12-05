@@ -46,6 +46,7 @@ from app.models import (
     CollaborationPackage,
     CollaborationTeam,
     CollaborationTeamMember,
+    ContactMessage,
     CustomerProfile,
     Notification,
     Payment,
@@ -1716,7 +1717,7 @@ def admin_settings_view(request):
             "artist_share": "92%",
             "currency": "INR (₹)",
             "timezone": "Asia/Kolkata (IST)",
-            "support_email": "support@talenthire.in",
+            "support_email": "mydevspace2@gmail.com",
             "cancellation_window_hours": 48,
             "environment": "Production" if not settings.DEBUG else "Development",
         },
@@ -2256,6 +2257,192 @@ def admin_team_toggle_status_view(request, team_id):
             "message": msg,
             "is_active": team.is_active,
             "is_publicly_visible": team.is_publicly_visible,
+        }
+    )
+
+
+# ============================================================================
+# CONTACT MESSAGES MANAGEMENT
+# ============================================================================
+
+@require_GET
+@admin_required
+def admin_contact_messages_list_view(request):
+    """List ContactMessage submissions with search, status, category, and pagination."""
+    search = (request.GET.get("search") or "").strip()
+    status_filter = (request.GET.get("status") or "all").strip().lower()
+    category_filter = (request.GET.get("category") or "all").strip().lower()
+    try:
+        page = max(1, int(request.GET.get("page") or 1))
+    except ValueError:
+        page = 1
+    try:
+        page_size = max(1, min(100, int(request.GET.get("page_size") or 20)))
+    except ValueError:
+        page_size = 20
+
+    qs = ContactMessage.objects.select_related("user", "responded_by").order_by("-created_at")
+
+    if search:
+        qs = qs.filter(
+            Q(reference_number__icontains=search)
+            | Q(full_name__icontains=search)
+            | Q(email__icontains=search)
+            | Q(message__icontains=search)
+        )
+
+    if status_filter and status_filter != "all":
+        qs = qs.filter(status=status_filter)
+
+    if category_filter and category_filter != "all":
+        qs = qs.filter(category=category_filter)
+
+    total_count = qs.count()
+    start = (page - 1) * page_size
+    paged = list(qs[start : start + page_size])
+
+    all_qs = ContactMessage.objects.all()
+    summary = {
+        "total": all_qs.count(),
+        "new": all_qs.filter(status=ContactMessage.Status.NEW).count(),
+        "in_progress": all_qs.filter(status=ContactMessage.Status.IN_PROGRESS).count(),
+        "resolved": all_qs.filter(status=ContactMessage.Status.RESOLVED).count(),
+        "closed": all_qs.filter(status=ContactMessage.Status.CLOSED).count(),
+    }
+
+    items = [
+        {
+            "id": m.id,
+            "reference_number": m.reference_number,
+            "full_name": m.full_name,
+            "email": m.email,
+            "is_authenticated_user": bool(m.user_id),
+            "username": m.user.username if m.user else None,
+            "category": m.category,
+            "category_display": m.get_category_display(),
+            "message": m.message,
+            "status": m.status,
+            "status_display": m.get_status_display(),
+            "admin_notes": m.admin_notes,
+            "admin_response": m.admin_response,
+            "responded_by": m.responded_by.username if m.responded_by else None,
+            "responded_at": m.responded_at.strftime("%b %d, %Y %I:%M %p") if m.responded_at else None,
+            "created_at": m.created_at.strftime("%b %d, %Y %I:%M %p") if m.created_at else "",
+        }
+        for m in paged
+    ]
+
+    return JsonResponse(
+        {
+            "messages": items,
+            "total_count": total_count,
+            "page": page,
+            "page_size": page_size,
+            "summary": summary,
+        }
+    )
+
+
+@require_GET
+@admin_required
+def admin_contact_message_detail_view(request, msg_id):
+    """Return full detail of a single ContactMessage for admin inspection."""
+    m = ContactMessage.objects.filter(id=msg_id).select_related("user", "responded_by").first()
+    if not m:
+        return JsonResponse({"error": "Contact message not found."}, status=404)
+
+    return JsonResponse(
+        {
+            "contact_message": {
+                "id": m.id,
+                "reference_number": m.reference_number,
+                "full_name": m.full_name,
+                "email": m.email,
+                "is_authenticated_user": bool(m.user_id),
+                "username": m.user.username if m.user else None,
+                "category": m.category,
+                "category_display": m.get_category_display(),
+                "message": m.message,
+                "status": m.status,
+                "status_display": m.get_status_display(),
+                "admin_notes": m.admin_notes,
+                "admin_response": m.admin_response,
+                "responded_by": m.responded_by.username if m.responded_by else None,
+                "responded_at": m.responded_at.strftime("%b %d, %Y %I:%M %p") if m.responded_at else None,
+                "created_at": m.created_at.strftime("%b %d, %Y %I:%M %p") if m.created_at else "",
+                "updated_at": m.updated_at.strftime("%b %d, %Y %I:%M %p") if m.updated_at else "",
+            }
+        }
+    )
+
+
+@csrf_protect
+@require_POST
+@admin_required
+def admin_contact_message_update_view(request, msg_id):
+    """Update status, internal admin_notes, and/or send an email response to the submitter."""
+    from app.services.email_service import send_contact_admin_response_email
+
+    m = ContactMessage.objects.filter(id=msg_id).first()
+    if not m:
+        return JsonResponse({"error": "Contact message not found."}, status=404)
+
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+
+    update_fields = ["updated_at"]
+
+    if "status" in data and data["status"] is not None:
+        new_status = str(data["status"]).strip().lower()
+        if new_status not in ContactMessage.Status.values:
+            return JsonResponse({"error": "Invalid status value."}, status=400)
+        m.status = new_status
+        update_fields.append("status")
+
+    if "admin_notes" in data and data["admin_notes"] is not None:
+        m.admin_notes = str(data["admin_notes"]).strip()
+        update_fields.append("admin_notes")
+
+    response_text = str(data.get("admin_response") or "").strip()
+    send_email_flag = bool(data.get("send_response") or response_text)
+    email_sent = False
+
+    if response_text:
+        m.admin_response = response_text
+        m.responded_by = request.user
+        m.responded_at = timezone.now()
+        update_fields.extend(["admin_response", "responded_by", "responded_at"])
+        if m.status == ContactMessage.Status.NEW:
+            m.status = ContactMessage.Status.IN_PROGRESS
+            if "status" not in update_fields:
+                update_fields.append("status")
+
+    m.save(update_fields=list(dict.fromkeys(update_fields)))
+
+    if send_email_flag and m.admin_response:
+        try:
+            ok, _ = send_contact_admin_response_email(m)
+            email_sent = bool(ok)
+        except Exception:
+            logger.exception("Admin contact response email failed for %s", m.reference_number)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "message": "Contact message updated successfully.",
+            "email_sent": email_sent,
+            "contact_message": {
+                "id": m.id,
+                "reference_number": m.reference_number,
+                "status": m.status,
+                "status_display": m.get_status_display(),
+                "admin_notes": m.admin_notes,
+                "admin_response": m.admin_response,
+                "responded_by": m.responded_by.username if m.responded_by else None,
+                "responded_at": m.responded_at.strftime("%b %d, %Y %I:%M %p") if m.responded_at else None,
+            },
         }
     )
 

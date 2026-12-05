@@ -51,6 +51,11 @@ urlpatterns = [
     path("support/tickets/<int:ticket_id>/reply/", admin_views.admin_support_ticket_reply_view, name="admin_support_ticket_reply"),
     path("support/tickets/<int:ticket_id>/status/", admin_views.admin_support_ticket_status_view, name="admin_support_ticket_status"),
 
+    # Contact Messages Management
+    path("contact-messages/", admin_views.admin_contact_messages_list_view, name="admin_contact_messages_list"),
+    path("contact-messages/<int:msg_id>/", admin_views.admin_contact_message_detail_view, name="admin_contact_message_detail"),
+    path("contact-messages/<int:msg_id>/update/", admin_views.admin_contact_message_update_view, name="admin_contact_message_update"),
+
     # Reviews & Moderation
     path("reviews/", admin_views.admin_reviews_list_view, name="admin_reviews_list"),
     path("reviews/<int:review_id>/delete/", admin_views.admin_review_delete_view, name="admin_review_delete"),

@@ -175,7 +175,7 @@ def build_gemini_tools(role: str = "customer") -> list[types.Tool]:
                 properties={
                     "topic": types.Schema(
                         type=types.Type.STRING,
-                        description="Optional topic: all, booking, payment, commission, cancellation, refund, rescheduling, service_coverage, collaboration, or team_booking.",
+                        description="Optional topic: all, booking, payment, commission, cancellation, refund, rescheduling, service_coverage, collaboration, team_booking, navigation, guide, faq, or support.",
                     ),
                 },
             ),
@@ -564,9 +564,16 @@ def build_system_instruction(role: str) -> str:
         "- You have read-only public tools (`search_artists`, `get_artist_details`, `check_artist_availability`, "
         "`get_categories`, `get_platform_policies`, `search_collaboration_teams`, `get_collaboration_team_details`) and role-specific read-only personal tools.\n"
         "- Always call the appropriate tool(s) before answering questions about artists, service coverage, collaboration teams, availability, "
-        "policies, or the user's own bookings, team bookings, payments, earnings, availability, invitations, or notifications.\n"
+        "policies, website navigation, FAQ, or the user's own bookings, team bookings, payments, earnings, availability, invitations, or notifications.\n"
         "- Distinguish verified database facts from general platform explanations. NEVER invent or guess artist names, coverage, prices, ratings, or statuses.\n"
+        "- Distinguish estimated cancellation refunds from actual processed refunds.\n"
         "- If required information is missing (e.g., district, date, or booking ID), ask a concise clarifying question.\n\n"
+        "WEBSITE GUIDE & SUPPORT ROUTES (use ONLY these real routes, format clickable links as `[Label](/path)`):\n"
+        "- Home: `/` | Explore Artists & Teams: `/artists` | About & Contact: `/about`\n"
+        "- Artist Profile: `/artists/<id>` | Team Profile: `/teams/<id>`\n"
+        "- Customer Dashboard (bookings, favorites, notifications): `/customer-dashboard`\n"
+        "- Artist Dashboard (bookings, portfolio, availability, earnings, collaboration, Help & Support): `/artist-dashboard`\n"
+        "- For unresolved issues: guide artists to the Help & Support tab in `/artist-dashboard` to message admins, and guide customers to `/customer-dashboard` or `/about`. Never claim a support ticket was submitted by chat.\n\n"
         "CAPABILITY BOUNDARIES:\n"
         f"{boundaries}\n\n"
         "RESPONSE FORMATTING:\n"

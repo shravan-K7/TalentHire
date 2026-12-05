@@ -510,6 +510,27 @@ def get_platform_policies(topic: str = "all") -> dict[str, Any]:
                 "Non-participating team members' phone numbers are never exposed."
             ),
         },
+        "navigation_guide": {
+            "home": "/ (Home page with quick artist search and featured categories)",
+            "explore_artists": "/artists (Explore Artists, filter by category/state/district/price, and Collaboration Teams tab)",
+            "artist_profile": "/artists/<artist_id> (View artist portfolio, ratings, service coverage, and booking form)",
+            "team_profile": "/teams/<team_id> (View collaboration team members, packages, and shared coverage)",
+            "customer_dashboard": "/customer-dashboard (Manage bookings, team bookings, favorites, notifications, and profile)",
+            "artist_dashboard": "/artist-dashboard (Manage bookings, portfolio, availability, earnings, collaboration teams, and Help & Support)",
+            "artist_registration": "/artist-register (Set up your artist profile and service districts)",
+            "about_and_contact": "/about (About TalentHire and platform contact information)",
+            "login": "/login (Sign in to your Customer, Artist, or Admin account)",
+            "register": "/register (Create a new Customer or Performing Artist account)",
+        },
+        "faq": {
+            "registration_and_login": "Create a Customer or Artist account on /register, or sign in at /login using your username/email or Google.",
+            "artist_discovery": "Use /artists to filter by category, state, exact service district, and budget. Only artists who selected your district in ArtistServiceDistrict can be booked there.",
+            "bookings": "Submit a booking on an artist (/artists/<id>) or team (/teams/<id>) page. Track statuses and deadlines in /customer-dashboard or /artist-dashboard.",
+            "payments_and_refunds": f"Payments run via Razorpay with an {commission_pct}% platform commission. Refunds follow the >7 days (100%), 3-7 days (50%), <3 days (0%) policy; estimated refunds are previews until processed.",
+            "collaboration": "Artists can create teams in /artist-dashboard -> Collaboration and invite verified artists who share at least one exact service district.",
+            "verification": "Admin reviews artist profiles and portfolios. Artists can check verification status and any notes in /artist-dashboard.",
+            "account_support": "For unresolved issues, artists can submit a support ticket in /artist-dashboard (Help & Support tab) to message admins directly; customers can check /customer-dashboard or /about.",
+        },
     }
 
     normalized_topic = (topic or "all").strip().lower()
@@ -524,6 +545,13 @@ def get_platform_policies(topic: str = "all") -> dict[str, Any]:
         "location": {"service_coverage": policies["service_coverage"]},
         "collaboration": {"collaboration_and_team_bookings": policies["collaboration_and_team_bookings"]},
         "team_booking": {"collaboration_and_team_bookings": policies["collaboration_and_team_bookings"]},
+        "navigation": {"navigation_guide": policies["navigation_guide"]},
+        "guide": {"navigation_guide": policies["navigation_guide"]},
+        "faq": {"faq": policies["faq"]},
+        "support": {
+            "faq": {"account_support": policies["faq"]["account_support"]},
+            "navigation_guide": policies["navigation_guide"],
+        },
     }
 
     if normalized_topic in topic_map:

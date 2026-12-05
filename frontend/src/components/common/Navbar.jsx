@@ -47,7 +47,7 @@ function Navbar({ user, onLogout, currentPath = '/', navigate }) {
     { label: 'Explore Artists', path: '/artists' },
     { label: 'Categories', path: '/#categories' },
     { label: 'About us', path: '/about' },
-    { label: 'Contact', path: '/#contact' },
+    { label: 'Contact', path: '/contact' },
   ];
 
   if (user?.is_staff || user?.is_superuser || user?.role === 'admin') {

@@ -2,6 +2,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 
 class Category(models.Model):
@@ -1759,6 +1760,83 @@ class EmailNotificationLog(models.Model):
 
     def __str__(self):
         return f"EmailLog #{self.id}: {self.event_type} -> {self.recipient_email} ({self.status})"
+
+
+class ContactMessage(models.Model):
+    """General Contact Us enquiries submitted by guests or authenticated users."""
+
+    class Category(models.TextChoices):
+        GENERAL_ENQUIRY = "general_enquiry", "General Enquiry"
+        BOOKING_ISSUE = "booking_issue", "Booking Issue"
+        PAYMENT_REFUND_ISSUE = "payment_refund_issue", "Payment & Refund Issue"
+        ARTIST_ACCOUNT_VERIFICATION = "artist_account_verification", "Artist Account & Verification"
+        COLLABORATION_TEAM_BOOKING = "collaboration_team_booking", "Collaboration & Team Booking"
+        TECHNICAL_ISSUE = "technical_issue", "Technical Issue"
+        REPORT_PROBLEM = "report_problem", "Report a Problem"
+        FEEDBACK_SUGGESTIONS = "feedback_suggestions", "Feedback & Suggestions"
+        OTHER = "other", "Other"
+
+    class Status(models.TextChoices):
+        NEW = "new", "New"
+        IN_PROGRESS = "in_progress", "In Progress"
+        RESOLVED = "resolved", "Resolved"
+        CLOSED = "closed", "Closed"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="contact_messages",
+        db_index=True,
+    )
+    reference_number = models.CharField(
+        max_length=32,
+        unique=True,
+        db_index=True,
+        editable=False,
+    )
+    full_name = models.CharField(max_length=150)
+    email = models.EmailField(max_length=254, db_index=True)
+    category = models.CharField(
+        max_length=40,
+        choices=Category.choices,
+        default=Category.GENERAL_ENQUIRY,
+        db_index=True,
+    )
+    message = models.TextField()
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.NEW,
+        db_index=True,
+    )
+    admin_notes = models.TextField(blank=True, default="")
+    admin_response = models.TextField(blank=True, default="")
+    responded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="responded_contact_messages",
+    )
+    responded_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def save(self, *args, **kwargs):
+        if not self.reference_number:
+            import uuid
+            date_part = timezone.now().strftime("%Y%m%d")
+            rand_part = uuid.uuid4().hex[:6].upper()
+            self.reference_number = f"TH-CON-{date_part}-{rand_part}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.reference_number} - {self.full_name} ({self.get_status_display()})"
 
 
 

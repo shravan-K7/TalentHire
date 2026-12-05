@@ -51,8 +51,8 @@ function Footer({ navigate }) {
             <div className="footer-col">
               <h4>Company</h4>
               <a href="/about" onClick={(e) => handleLink(e, '/about')}>About Us</a>
-              <a href="/#contact" onClick={(e) => handleLink(e, '/#contact')}>Contact</a>
-              <a href="/register?role=artist" onClick={(e) => handleLink(e, '/register?role=artist')}>Join as an Artist</a>
+              <a href="/contact" onClick={(e) => handleLink(e, '/contact')}>Contact</a>
+              
             </div>
 
             <div className="footer-col">

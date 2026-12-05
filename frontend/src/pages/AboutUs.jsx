@@ -317,34 +317,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
           </div>
         </section>
 
-        {/* =================================================================
-            SECTION 7: CTA (Ready to get started?)
-            ================================================================= */}
-        <section className="about-cta-box" aria-labelledby="aboutCtaTitle" data-reveal>
-          <h2 id="aboutCtaTitle" className="about-cta-title">
-            Ready to get started?
-          </h2>
-          <p className="about-cta-desc">
-            Find the right performer for your next event, or join TalentHire and
-            get booked.
-          </p>
-          <div className="about-cta-actions">
-            <button
-              type="button"
-              className="about-btn-primary"
-              onClick={() => goTo("/artists")}
-            >
-              Explore artists
-            </button>
-            <button
-              type="button"
-              className="about-btn-secondary"
-              onClick={() => goTo("/register?role=artist")}
-            >
-              Join as an artist
-            </button>
-          </div>
-        </section>
+        
 
         {/* =================================================================
             SECTION 8: GET IN TOUCH (Support Email only per prompt)
@@ -356,7 +329,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
           </h2>
 
           <a
-            href="mailto:support@talenthire.com"
+            href="mailto:mydevspace2@gmail.com"
             className="about-contact-card"
             title="Send an email to TalentHire Support"
           >
@@ -365,7 +338,7 @@ export default function AboutUs({ user, onLogout, navigate }) {
             </div>
             <div>
               <span className="about-contact-label">Support email</span>
-              <p className="about-contact-value">support@talenthire.com</p>
+              <p className="about-contact-value">mydevspace2@gmail.com</p>
             </div>
           </a>
         </section>

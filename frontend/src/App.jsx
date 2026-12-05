@@ -6,8 +6,9 @@ import Home from "./pages/Home";
 import ArtistsList from "./pages/ArtistsList";
 import ArtistDetails from "./pages/ArtistDetails";
 import Navbar from "./components/common/Navbar";
-import { getCurrentUser, logoutUser } from "./services/authService";
+import { getCurrentUser, logoutUser, getCsrfToken } from "./services/authService";
 import Chatbot from "./components/common/Chatbot";
+import ChatbotIntroModal from "./components/common/ChatbotIntroModal";
 import ArtistRegistration from "./components/artist/ArtistRegistration";
 import CustomerDashboard from "./pages/CustomerDashboard";
 import ArtistDashboard from "./pages/ArtistDashboard";
@@ -15,6 +16,7 @@ import BookingPage from "./pages/BookingPage";
 import TeamBookingPage from "./pages/TeamBookingPage";
 import AdminDashboard from "./pages/AdminDashboard";
 import AboutUs from "./pages/AboutUs";
+import ContactUs from "./pages/ContactUs";
 import TeamDetails from "./pages/TeamDetails";
 import LogoutModal from "./components/common/LogoutModal";
 
@@ -58,6 +60,49 @@ function App() {
   const [currentPath, setCurrentPath] = useState(window.location.pathname + window.location.search);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [introModalState, setIntroModalState] = useState({ open: false, role: "customer" });
+
+  const maybeOpenChatbotIntro = useCallback((u, fallbackIsArtist = false) => {
+    if (!u || !u.pending_chatbot_intro || u.is_staff || u.is_superuser || u.role === "admin") {
+      return;
+    }
+    try {
+      if (localStorage.getItem(`talenthire_chatbot_intro_seen_${u.id}`) === "1") {
+        return;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    const resolvedRole =
+      u.intro_role ||
+      (fallbackIsArtist || u.is_artist || u.role === "artist" ? "artist" : "customer");
+    setIntroModalState({ open: true, role: resolvedRole });
+  }, []);
+
+  const dismissChatbotIntro = useCallback(async () => {
+    setIntroModalState((prev) => ({ ...prev, open: false }));
+    if (user?.id) {
+      try {
+        localStorage.setItem(`talenthire_chatbot_intro_seen_${user.id}`, "1");
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    try {
+      const csrfToken = await getCsrfToken();
+      await fetch("/api/auth/chatbot/intro-dismiss/", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken,
+        },
+        body: "{}",
+      });
+    } catch {
+      // Non-blocking dismissal
+    }
+  }, [user?.id]);
 
   // Sync client-side navigation with browser history
   useEffect(() => {
@@ -89,6 +134,7 @@ function App() {
     try {
       const currentUser = await getCurrentUser();
       setUser(currentUser);
+      maybeOpenChatbotIntro(currentUser);
     } catch (err) {
       console.warn("Session check failed:", err);
       setUser(null);
@@ -106,6 +152,7 @@ function App() {
         const currentUser = await getCurrentUser();
         if (!ignore) {
           setUser(currentUser);
+          maybeOpenChatbotIntro(currentUser);
         }
       } catch (err) {
         console.warn("Session check failed:", err);
@@ -130,6 +177,7 @@ function App() {
   function handleLoginSuccess(loggedInUser, isArtist = false, redirectTo = null) {
     setUser(loggedInUser);
     setSessionError("");
+    maybeOpenChatbotIntro(loggedInUser, isArtist);
 
     const isAdmin = Boolean(
       loggedInUser?.role === "admin" ||
@@ -286,6 +334,7 @@ function App() {
 
   const isArtistsList = pathWithoutQuery === "/artists" && !artistDetailId;
   const isAbout = pathWithoutQuery === "/about" || pathWithoutQuery === "/about-us";
+  const isContact = pathWithoutQuery === "/contact" || pathWithoutQuery === "/contact-us";
 
   // Automatically redirect unauthenticated users visiting protected dashboard views to /login
   useEffect(() => {
@@ -513,12 +562,31 @@ function App() {
         </div>
       ) : isAbout ? (
         <AboutUs user={user} onLogout={handleRequestLogout} navigate={navigate} />
+      ) : isContact ? (
+        <ContactUs user={user} onLogout={handleRequestLogout} navigate={navigate} />
       ) : (
         <Home user={user} onLogout={handleRequestLogout} navigate={navigate} />
       )}
 
       {!isLogin && !isRegister && !isAdminRoute && (
-        <Chatbot key={user?.id || "guest"} user={user} navigate={navigate} />
+        <>
+          <Chatbot key={user?.id || "guest"} user={user} navigate={navigate} />
+          <ChatbotIntroModal
+            isOpen={introModalState.open}
+            role={introModalState.role}
+            onStartChatting={() => {
+              dismissChatbotIntro();
+              window.dispatchEvent(new CustomEvent("talenthire:open-chatbot"));
+            }}
+            onExploreDashboard={() => {
+              const target =
+                introModalState.role === "artist" ? "/artist-dashboard" : "/customer-dashboard";
+              dismissChatbotIntro();
+              navigate(target);
+            }}
+            onClose={dismissChatbotIntro}
+          />
+        </>
       )}
 
       <LogoutModal

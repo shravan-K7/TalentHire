@@ -19,6 +19,7 @@ import {
   FileText,
   Globe,
   Headset,
+  Mail,
   ExternalLink,
 } from "lucide-react";
 
@@ -84,6 +85,7 @@ export default function AdminSidebar({
           icon: Headset,
           badge: openSupportTicketsCount > 0 ? openSupportTicketsCount : null,
         },
+        { id: "contact-messages", label: "Contact Messages", icon: Mail },
         { id: "reviews", label: "Reviews & Ratings", icon: Star },
         { id: "notifications", label: "Notifications", icon: Bell },
         { id: "chatbot", label: "AI Chatbot Monitoring", icon: Bot },

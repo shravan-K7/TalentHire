@@ -391,3 +391,39 @@ export async function toggleAdminTeamStatus(teamId, action = 'toggle_active') {
   return handleResponse(response);
 }
 
+// 12. Contact Messages Management
+export async function fetchAdminContactMessages({ search = '', status = 'all', category = 'all', page = 1, pageSize = 20 } = {}) {
+  const params = new URLSearchParams({
+    search,
+    status,
+    category,
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  const response = await fetch(`${BASE_URL}/contact-messages/?${params.toString()}`, {
+    credentials: 'include',
+  });
+  return handleResponse(response);
+}
+
+export async function fetchAdminContactMessageDetail(msgId) {
+  const response = await fetch(`${BASE_URL}/contact-messages/${msgId}/`, {
+    credentials: 'include',
+  });
+  return handleResponse(response);
+}
+
+export async function updateAdminContactMessage(msgId, payload) {
+  const csrfToken = await getCsrfToken();
+  const response = await fetch(`${BASE_URL}/contact-messages/${msgId}/update/`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': csrfToken,
+    },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(response);
+}
+

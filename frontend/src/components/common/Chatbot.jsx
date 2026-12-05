@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { Bot } from "lucide-react";
 import { getCsrfToken } from "../../services/authService";
 import "../../css/Chatbot.css";
 
@@ -8,22 +9,57 @@ async function readJsonResponse(response) {
     return JSON.parse(text);
   } catch {
     throw new Error(
-      `Server returned an unexpected response (HTTP ${response.status}). Please ensure the backend server is restarted.`
+      `Server returned an unexpected response (HTTP ${response.status}). Please ensure the backend server is restarted.`,
     );
   }
 }
 
-function renderInlineBold(text) {
-  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+const ALLOWED_INTERNAL_LINK_RE =
+  /^\/(?:|artists(?:\/\d+)?|teams\/\d+|customer-dashboard|artist-dashboard|artist-register|about|login|register)(?:\?[^\s)]*)?$/;
+
+function isSafeInternalRoute(path) {
+  return typeof path === "string" && ALLOWED_INTERNAL_LINK_RE.test(path.trim());
+}
+
+function renderInlineFormatting(text, onNavigate) {
+  const tokenRegex =
+    /(\*\*[^*]+\*\*|\[[^\]]+\]\(\/[^)\s]+\)|`\/[a-z0-9\-/]+`)/g;
+  const parts = String(text).split(tokenRegex);
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    const mdLink = part.match(/^\[([^\]]+)\]\((\/[^)\s]+)\)$/);
+    if (mdLink && isSafeInternalRoute(mdLink[2]) && onNavigate) {
+      return (
+        <button
+          key={idx}
+          type="button"
+          className="chatbot-inline-link"
+          onClick={() => onNavigate(mdLink[2])}
+        >
+          {mdLink[1]}
+        </button>
+      );
+    }
+    const codeRoute = part.match(/^`(\/[a-z0-9\-/]+)`$/);
+    if (codeRoute && isSafeInternalRoute(codeRoute[1]) && onNavigate) {
+      return (
+        <button
+          key={idx}
+          type="button"
+          className="chatbot-inline-link"
+          onClick={() => onNavigate(codeRoute[1])}
+        >
+          {codeRoute[1]}
+        </button>
+      );
     }
     return <span key={idx}>{part}</span>;
   });
 }
 
-function FormattedMessage({ content }) {
+function FormattedMessage({ content, onNavigate = null }) {
   const lines = String(content || "").split(/\r?\n/);
   const blocks = [];
   let listItems = [];
@@ -35,17 +71,17 @@ function FormattedMessage({ content }) {
       blocks.push(
         <ol key={`${keyPrefix}-ol`} className="chatbot-fmt-list">
           {listItems.map((item, i) => (
-            <li key={i}>{renderInlineBold(item)}</li>
+            <li key={i}>{renderInlineFormatting(item, onNavigate)}</li>
           ))}
-        </ol>
+        </ol>,
       );
     } else {
       blocks.push(
         <ul key={`${keyPrefix}-ul`} className="chatbot-fmt-list">
           {listItems.map((item, i) => (
-            <li key={i}>{renderInlineBold(item)}</li>
+            <li key={i}>{renderInlineFormatting(item, onNavigate)}</li>
           ))}
-        </ul>
+        </ul>,
       );
     }
     listItems = [];
@@ -64,8 +100,8 @@ function FormattedMessage({ content }) {
       flushList(`hd-${idx}`);
       blocks.push(
         <div key={`h-${idx}`} className="chatbot-fmt-heading">
-          {renderInlineBold(headingMatch[1])}
-        </div>
+          {renderInlineFormatting(headingMatch[1], onNavigate)}
+        </div>,
       );
       return;
     }
@@ -89,8 +125,8 @@ function FormattedMessage({ content }) {
     flushList(`p-${idx}`);
     blocks.push(
       <p key={`p-${idx}`} className="chatbot-fmt-para">
-        {renderInlineBold(line)}
-      </p>
+        {renderInlineFormatting(line, onNavigate)}
+      </p>,
     );
   });
 
@@ -98,15 +134,42 @@ function FormattedMessage({ content }) {
   return <div className="chatbot-fmt-root">{blocks}</div>;
 }
 
+const GUEST_FAQ_ITEMS = [
+  {
+    question: "How do I navigate TalentHire?",
+    answer:
+      "Browse performers and collaboration teams on [Explore Artists](/artists), create an account on [Register](/register), or sign in at [Login](/login). Once signed in, manage everything from your Customer or Artist Dashboard.",
+  },
+  {
+    question: "How does artist discovery and service coverage work?",
+    answer:
+      "Visit [Explore Artists](/artists) to filter by category, state, exact service district, and budget. Only artists who selected your district in their service coverage can be booked there.",
+  },
+  {
+    question: "How do individual and team bookings work?",
+    answer:
+      "Select an artist or collaboration team on [Explore Artists](/artists), pick an available date, and submit a request. Team bookings require team owner approval and 48-hour member confirmations, followed by a 24-hour Razorpay payment window.",
+  },
+  {
+    question: "What are the payment and refund rules?",
+    answer:
+      "Payments are processed securely via Razorpay with an **8%** platform commission. Customer cancellations receive **100%** (>7 days before event), **50%** (3–7 days), or **0%** (<3 days), and **100%** if cancelled by the artist or admin.",
+  },
+  {
+    question: "How do I register or get account support?",
+    answer:
+      "Sign up as a Customer or Performing Artist on [Register](/register). For general help or platform contact details, visit [About & Contact](/about).",
+  },
+];
+
 const ROLE_CONFIG = {
   customer: {
     subtitle: "Customer AI Assistant",
     welcome:
-      "Hi! I'm the TalentHire AI Assistant. Ask me about finding artists by service district or state, collaboration teams, checking availability, your bookings, payments, or cancellation policies.",
+      "Hi! I'm the TalentHire AI Assistant. Ask me about navigating TalentHire, finding artists by service district, bookings, Razorpay payments, refunds, or support.",
     suggestions: [
+      "How do I navigate TalentHire?",
       "Find DJs available in Kannur",
-      "Find artists covering both Kerala and Karnataka",
-      "How can I book a collaboration team?",
       "Show my upcoming bookings",
       "Check my payment status",
       "Explain my cancellation policy",
@@ -115,20 +178,20 @@ const ROLE_CONFIG = {
   artist: {
     subtitle: "Artist AI Assistant",
     welcome:
-      "Hi! I'm the TalentHire AI Assistant for Performing Artists. Ask me about your service coverage, eligible collaboration partners, team invitations, team bookings, incoming requests, or earnings.",
+      "Hi! I'm the TalentHire AI Assistant for Performing Artists. Ask me about navigating your dashboard, service coverage, eligible collaboration partners, team bookings, earnings, or contacting admin.",
     suggestions: [
+      "How do I navigate my Artist Dashboard?",
       "Which artists can I invite to my team?",
-      "How many states do I cover?",
-      "How does team booking approval work?",
       "Show my pending booking requests",
       "How much have I earned?",
-      "Show my availability",
+      "How do I contact admin for support?",
     ],
   },
 };
 
 function Chatbot({ user, navigate }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [guestSelectedFaq, setGuestSelectedFaq] = useState(null);
   const [messages, setMessages] = useState([]);
   const [sessionId, setSessionId] = useState(null);
   const [inputValue, setInputValue] = useState("");
@@ -145,6 +208,23 @@ function Chatbot({ user, navigate }) {
   const uiRole =
     user?.is_artist || user?.role === "artist" ? "artist" : "customer";
   const roleConfig = ROLE_CONFIG[uiRole];
+
+  useEffect(() => {
+    const handleOpenEvent = () => {
+      setIsOpen(true);
+    };
+    window.addEventListener("talenthire:open-chatbot", handleOpenEvent);
+    return () =>
+      window.removeEventListener("talenthire:open-chatbot", handleOpenEvent);
+  }, []);
+
+  const handleInternalNavigate = useCallback(
+    (path) => {
+      setIsOpen(false);
+      if (navigate) navigate(path);
+    },
+    [navigate],
+  );
 
   const loadHistory = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -269,37 +349,36 @@ function Chatbot({ user, navigate }) {
     }
   }
 
-  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const lastMessage =
+    messages.length > 0 ? messages[messages.length - 1] : null;
   const followupSuggestions =
-    lastMessage?.sender === "assistant" && Array.isArray(lastMessage?.metadata?.suggestions)
+    lastMessage?.sender === "assistant" &&
+    Array.isArray(lastMessage?.metadata?.suggestions)
       ? lastMessage.metadata.suggestions
       : [];
 
   return (
     <div className="chatbot">
       {isOpen && (
-        <section className="chatbot-window" aria-label="TalentHire AI Assistant">
+        <section
+          className="chatbot-window"
+          aria-label="TalentHire AI Assistant"
+        >
           <header className="chatbot-header">
             <div className="chatbot-header-info">
               <div className="chatbot-header-icon">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#FF5722"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-                  <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
-                  <path d="M19 19v1a2 2 0 0 1-2 2h-3" />
-                </svg>
+                <Bot
+                  size={20}
+                  color="#FF5722"
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                />
               </div>
               <div>
                 <strong>TalentHire AI</strong>
-                <small>{isAuthenticated ? roleConfig.subtitle : "Support Assistant"}</small>
+                <small>
+                  {isAuthenticated ? roleConfig.subtitle : "Support Assistant"}
+                </small>
               </div>
             </div>
 
@@ -342,15 +421,43 @@ function Chatbot({ user, navigate }) {
             {!isAuthenticated ? (
               <div className="chatbot-auth-gate">
                 <div className="chat-message assistant">
-                  Welcome to TalentHire! Sign in as a Customer or Performing Artist to chat with the TalentHire AI Assistant.
+                  <FormattedMessage
+                    content="Welcome to TalentHire! Explore our quick answers below or sign in as a Customer or Performing Artist for personalized AI assistance."
+                    onNavigate={handleInternalNavigate}
+                  />
                 </div>
+                <div className="chatbot-suggestions">
+                  <span className="chatbot-suggestions-label">
+                    Quick guide &amp; FAQ:
+                  </span>
+                  {GUEST_FAQ_ITEMS.map((item) => (
+                    <button
+                      type="button"
+                      key={item.question}
+                      className="chatbot-suggestion-chip"
+                      onClick={() => setGuestSelectedFaq(item)}
+                    >
+                      {item.question}
+                    </button>
+                  ))}
+                </div>
+                {guestSelectedFaq && (
+                  <div className="chatbot-msg-group">
+                    <div className="chat-message user">
+                      {guestSelectedFaq.question}
+                    </div>
+                    <div className="chat-message assistant">
+                      <FormattedMessage
+                        content={guestSelectedFaq.answer}
+                        onNavigate={handleInternalNavigate}
+                      />
+                    </div>
+                  </div>
+                )}
                 <button
                   type="button"
                   className="chatbot-signin-btn"
-                  onClick={() => {
-                    setIsOpen(false);
-                    if (navigate) navigate("/login");
-                  }}
+                  onClick={() => handleInternalNavigate("/login")}
                 >
                   Sign In to Chat
                 </button>
@@ -360,12 +467,17 @@ function Chatbot({ user, navigate }) {
             ) : (
               <>
                 <div className="chat-message assistant">
-                  <FormattedMessage content={roleConfig.welcome} />
+                  <FormattedMessage
+                    content={roleConfig.welcome}
+                    onNavigate={handleInternalNavigate}
+                  />
                 </div>
 
                 {messages.length === 0 && (
                   <div className="chatbot-suggestions">
-                    <span className="chatbot-suggestions-label">Suggested questions:</span>
+                    <span className="chatbot-suggestions-label">
+                      Suggested questions:
+                    </span>
                     {roleConfig.suggestions.map((question) => (
                       <button
                         type="button"
@@ -382,7 +494,8 @@ function Chatbot({ user, navigate }) {
 
                 {messages.map((msg) => {
                   const artistCards =
-                    msg.sender === "assistant" && Array.isArray(msg.metadata?.artists)
+                    msg.sender === "assistant" &&
+                    Array.isArray(msg.metadata?.artists)
                       ? msg.metadata.artists
                       : [];
                   return (
@@ -393,32 +506,48 @@ function Chatbot({ user, navigate }) {
                         {msg.sender === "user" ? (
                           msg.content
                         ) : (
-                          <FormattedMessage content={msg.content} />
+                          <FormattedMessage
+                            content={msg.content}
+                            onNavigate={handleInternalNavigate}
+                          />
                         )}
                       </div>
 
                       {artistCards.length > 0 && (
                         <div className="chatbot-artist-cards">
                           {artistCards.map((artist) => (
-                            <div key={artist.artist_id} className="chatbot-artist-card">
+                            <div
+                              key={artist.artist_id}
+                              className="chatbot-artist-card"
+                            >
                               <div className="chatbot-artist-card-top">
                                 <div>
                                   <div className="chatbot-artist-name">
                                     {artist.stage_name}
                                     {artist.is_verified && (
-                                      <span className="chatbot-verified-badge" title="Verified Artist">
+                                      <span
+                                        className="chatbot-verified-badge"
+                                        title="Verified Artist"
+                                      >
                                         ✓ Verified
                                       </span>
                                     )}
                                   </div>
                                   <div className="chatbot-artist-meta">
                                     {artist.category}
-                                    {artist.location ? ` • ${artist.location}` : ""}
+                                    {artist.service_coverage_label
+                                      ? ` • ${artist.service_coverage_label}`
+                                      : artist.location
+                                        ? ` • ${artist.location}`
+                                        : ""}
                                   </div>
                                 </div>
                                 {artist.starting_price_inr && (
                                   <div className="chatbot-artist-price">
-                                    ₹{Number(artist.starting_price_inr).toLocaleString("en-IN")}
+                                    ₹
+                                    {Number(
+                                      artist.starting_price_inr,
+                                    ).toLocaleString("en-IN")}
                                   </div>
                                 )}
                               </div>
@@ -457,7 +586,10 @@ function Chatbot({ user, navigate }) {
                 )}
 
                 {sending && (
-                  <div className="chat-message assistant chatbot-typing" aria-live="polite">
+                  <div
+                    className="chat-message assistant chatbot-typing"
+                    aria-live="polite"
+                  >
                     <span>Thinking</span>
                     <span className="chatbot-dots">
                       <i />
@@ -528,8 +660,8 @@ function Chatbot({ user, navigate }) {
         type="button"
         className={`chatbot-toggle ${isOpen ? "open" : ""}`}
         onClick={() => setIsOpen((previous) => !previous)}
-        aria-label={isOpen ? "Close Support" : "Support"}
-        title={isOpen ? "Close Support" : "Support"}
+        aria-label={isOpen ? "Close Support" : "TalentHire AI Assistant"}
+        title={isOpen ? "Close Support" : "TalentHire AI Assistant"}
       >
         {isOpen ? (
           <svg
@@ -547,21 +679,7 @@ function Chatbot({ user, navigate }) {
             <line x1="6" y1="6" x2="18" y2="18" />
           </svg>
         ) : (
-          <svg
-            className="chatbot-toggle-icon"
-            width="26"
-            height="26"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-            <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
-            <path d="M19 19v1a2 2 0 0 1-2 2h-3" />
-          </svg>
+          <Bot size={26} strokeWidth={2.1} className="chatbot-toggle-icon" aria-hidden="true" />
         )}
       </button>
     </div>

@@ -405,6 +405,125 @@
   letter-spacing: 0.02em;
 }
 
+/* Hero Carousel */
+.hero-carousel-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.hero-carousel-slide.active {
+  pointer-events: auto;
+}
+
+.hero-carousel:hover .hero-image-img {
+  transform: none;
+}
+
+.hero-carousel-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(16, 16, 18, 0) 52%, rgba(16, 16, 18, 0.82) 100%);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.hero-carousel-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(20, 20, 22, 0.68);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.hero-carousel:hover .hero-carousel-arrow,
+.hero-carousel:focus-within .hero-carousel-arrow {
+  opacity: 1;
+}
+
+.hero-carousel-arrow:hover {
+  background: #ff5722;
+  border-color: #ff5722;
+}
+
+.hero-carousel-arrow.prev {
+  left: 14px;
+}
+
+.hero-carousel-arrow.next {
+  right: 14px;
+}
+
+.hero-carousel-footer {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hero-carousel-caption {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  letter-spacing: 0.01em;
+}
+
+.hero-carousel-dots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.hero-carousel-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: width 0.25s ease, background-color 0.25s ease;
+}
+
+.hero-carousel-dot.active {
+  width: 24px;
+  background: #ff5722;
+}
+
+@media (max-width: 768px) {
+  .hero-carousel-arrow {
+    opacity: 0.85;
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-carousel-slide {
+    transition: opacity 0.2s ease;
+    transform: none;
+  }
+}
+
 /* ==========================================================================
    PAGE 1: ARTIST CATEGORIES - Full Screen Width Row
    ========================================================================== */

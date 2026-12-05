@@ -10,6 +10,7 @@ import AdminCategoriesView from "../components/admin/AdminCategoriesView";
 import AdminTeamsView from "../components/admin/AdminTeamsView";
 import AdminComplaintsView from "../components/admin/AdminComplaintsView";
 import AdminSupportView from "../components/admin/AdminSupportView";
+import AdminContactMessagesView from "../components/admin/AdminContactMessagesView";
 import AdminReviewsView from "../components/admin/AdminReviewsView";
 import AdminNotificationsView from "../components/admin/AdminNotificationsView";
 import AdminChatbotView from "../components/admin/AdminChatbotView";
@@ -35,6 +36,7 @@ const VALID_ADMIN_SECTIONS = new Set([
   "teams",
   "complaints",
   "support-management",
+  "contact-messages",
   "reviews",
   "notifications",
   "chatbot",
@@ -261,6 +263,10 @@ export default function AdminDashboard({ user, onLogout, navigate }) {
             <AdminSupportView
               onCountChange={refreshDashboardData}
             />
+          )}
+
+          {currentSection === "contact-messages" && (
+            <AdminContactMessagesView />
           )}
 
           {currentSection === "reviews" && (

@@ -298,9 +298,12 @@ def register_view(request):
 
     # Automatically log the user in after registration
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    request.session["pending_chatbot_intro"] = {"user_id": user.id, "role": role}
 
     user_data = serialize_user(user)
     user_data["role"] = role
+    user_data["pending_chatbot_intro"] = True
+    user_data["intro_role"] = role
 
     return JsonResponse(
         {
@@ -365,6 +368,7 @@ def login_view(request):
         )
 
     login(request, user)
+    request.session.pop("pending_chatbot_intro", None)
 
     # Dynamic role detection for unified single-entry login
     if user.is_staff or user.is_superuser:
@@ -397,7 +401,23 @@ def current_user_view(request):
             status=401,
         )
 
-    return JsonResponse(serialize_user(request.user))
+    data = serialize_user(request.user)
+    intro = request.session.get("pending_chatbot_intro")
+    if (
+        isinstance(intro, dict)
+        and intro.get("user_id") == request.user.id
+        and not ChatSession.objects.filter(user=request.user).exists()
+    ):
+        data["pending_chatbot_intro"] = True
+        data["intro_role"] = intro.get("role") or data.get("role") or "customer"
+    return JsonResponse(data)
+
+
+@csrf_protect
+@require_POST
+def chatbot_intro_dismiss_view(request):
+    request.session.pop("pending_chatbot_intro", None)
+    return JsonResponse({"dismissed": True})
 
 
 @csrf_protect
@@ -485,8 +505,9 @@ def google_login_view(request):
 
     User = get_user_model()
     user = User.objects.filter(email__iexact=email).first()
+    is_new_google_user = user is None
 
-    if user is None:
+    if is_new_google_user:
         # Create a unique sanitized username for a new Google user
         email_prefix = email.split("@")[0]
         base_username = re.sub(r"[^a-zA-Z0-9_]", "_", email_prefix) or "user"
@@ -539,6 +560,12 @@ def google_login_view(request):
 
     user_data = serialize_user(user)
     user_data["role"] = detected_role
+    if is_new_google_user and detected_role in ("customer", "artist"):
+        request.session["pending_chatbot_intro"] = {"user_id": user.id, "role": detected_role}
+        user_data["pending_chatbot_intro"] = True
+        user_data["intro_role"] = detected_role
+    else:
+        request.session.pop("pending_chatbot_intro", None)
 
     return JsonResponse(
         {
@@ -11909,6 +11936,180 @@ def create_razorpay_order_team_booking_view(request, booking_id):
     except Exception:
         logger.exception("Unexpected error creating Razorpay order for team booking %s", tb.id)
         return JsonResponse({"error": "Something went wrong while setting up the payment."}, status=500)
+
+
+# ============================================================================
+# CONTACT US ENDPOINTS
+# ============================================================================
+
+CONTACT_RATE_LIMIT_WINDOW_SEC = 600
+CONTACT_RATE_LIMIT_MAX_REQUESTS = 5
+
+
+@require_GET
+def contact_info_view(request):
+    """Return environment-backed platform contact information without inventing details."""
+    return JsonResponse(
+        {
+            "support_email": getattr(settings, "TALENTHIRE_SUPPORT_EMAIL", ""),
+            "support_phone": getattr(settings, "TALENTHIRE_SUPPORT_PHONE", ""),
+            "location": getattr(settings, "TALENTHIRE_SUPPORT_LOCATION", ""),
+            "support_hours": getattr(settings, "TALENTHIRE_SUPPORT_HOURS", ""),
+            "social_links": [
+                {"name": "Instagram", "url": "https://instagram.com"},
+                {"name": "Facebook", "url": "https://facebook.com"},
+                {"name": "YouTube", "url": "https://youtube.com"},
+            ],
+        }
+    )
+
+
+@csrf_protect
+@require_POST
+def contact_submit_view(request):
+    """
+    Accept Contact Us submissions from guests or authenticated users.
+    Enforces input validation, honeypot spam check, rate limiting, and duplicate protection.
+    """
+    from django.utils.html import strip_tags
+    from .models import ContactMessage
+    from .services.email_service import (
+        send_contact_acknowledgement_email,
+        send_contact_admin_notification_email,
+    )
+
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+
+    # Honeypot spam check (hidden field should remain empty)
+    if str(data.get("website") or "").strip():
+        return JsonResponse({"error": "Invalid submission."}, status=400)
+
+    # Rate limiting by user ID or client IP
+    ip_addr = (
+        (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0].strip()
+        or request.META.get("REMOTE_ADDR")
+        or "unknown"
+    )
+    rl_key = (
+        f"contact_rl_user_{request.user.id}"
+        if request.user.is_authenticated
+        else f"contact_rl_ip_{ip_addr}"
+    )
+    current_hits = cache.get(rl_key, 0)
+    if current_hits >= CONTACT_RATE_LIMIT_MAX_REQUESTS:
+        return JsonResponse(
+            {"error": "Too many contact submissions. Please wait a few minutes before trying again."},
+            status=429,
+        )
+
+    full_name = strip_tags(str(data.get("full_name") or "")).strip()
+    email = str(data.get("email") or "").strip().lower()
+    category = str(data.get("category") or "").strip()
+    message = strip_tags(str(data.get("message") or "")).strip()
+
+    if len(full_name) < 2 or len(full_name) > 150:
+        return JsonResponse({"error": "Full name must be between 2 and 150 characters."}, status=400)
+
+    try:
+        validate_email(email)
+    except (ValidationError, ValueError):
+        return JsonResponse({"error": "Please enter a valid email address."}, status=400)
+
+    if category not in ContactMessage.Category.values:
+        return JsonResponse({"error": "Please select a valid enquiry category."}, status=400)
+
+    if len(message) < 10 or len(message) > 4000:
+        return JsonResponse({"error": "Message must be between 10 and 4000 characters."}, status=400)
+
+    # Duplicate submission protection within 5 minutes
+    recent_cutoff = timezone.now() - datetime.timedelta(minutes=5)
+    existing_dup = ContactMessage.objects.filter(
+        email__iexact=email,
+        category=category,
+        message=message,
+        created_at__gte=recent_cutoff,
+    ).first()
+    if existing_dup:
+        return JsonResponse(
+            {
+                "error": (
+                    f"This enquiry was already submitted recently (Reference: {existing_dup.reference_number})."
+                ),
+                "reference_number": existing_dup.reference_number,
+            },
+            status=409,
+        )
+
+    contact_msg = ContactMessage.objects.create(
+        user=request.user if request.user.is_authenticated else None,
+        full_name=full_name,
+        email=email,
+        category=category,
+        message=message,
+    )
+
+    cache.set(rl_key, current_hits + 1, CONTACT_RATE_LIMIT_WINDOW_SEC)
+
+    # Send acknowledgement & admin notification safely (failures never lose the saved record)
+    try:
+        send_contact_acknowledgement_email(contact_msg)
+    except Exception:
+        logger.exception("Contact acknowledgement email failed for %s", contact_msg.reference_number)
+
+    try:
+        send_contact_admin_notification_email(contact_msg)
+    except Exception:
+        logger.exception("Contact admin notification email failed for %s", contact_msg.reference_number)
+
+    return JsonResponse(
+        {
+            "message": "Your enquiry has been submitted successfully.",
+            "submission": {
+                "id": contact_msg.id,
+                "reference_number": contact_msg.reference_number,
+                "full_name": contact_msg.full_name,
+                "email": contact_msg.email,
+                "category": contact_msg.category,
+                "category_display": contact_msg.get_category_display(),
+                "status": contact_msg.status,
+                "status_display": contact_msg.get_status_display(),
+                "created_at": contact_msg.created_at.strftime("%b %d, %Y %I:%M %p"),
+            },
+        },
+        status=201,
+    )
+
+
+@require_GET
+def my_contact_submissions_view(request):
+    """Return only the authenticated user's own ContactMessage submissions (never admin_notes)."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+
+    from .models import ContactMessage
+
+    qs = ContactMessage.objects.filter(user=request.user).order_by("-created_at")[:20]
+    submissions = [
+        {
+            "id": m.id,
+            "reference_number": m.reference_number,
+            "full_name": m.full_name,
+            "email": m.email,
+            "category": m.category,
+            "category_display": m.get_category_display(),
+            "message": m.message,
+            "status": m.status,
+            "status_display": m.get_status_display(),
+            "admin_response": m.admin_response,
+            "responded_at": m.responded_at.strftime("%b %d, %Y %I:%M %p") if m.responded_at else None,
+            "created_at": m.created_at.strftime("%b %d, %Y %I:%M %p") if m.created_at else "",
+        }
+        for m in qs
+    ]
+    return JsonResponse({"submissions": submissions, "count": len(submissions)})
 
 
 

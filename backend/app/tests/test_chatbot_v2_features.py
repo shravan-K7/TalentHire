@@ -299,3 +299,19 @@ class ChatbotV2IntegrationTests(TestCase):
         self.assertNotIn("find_eligible_collaboration_partners", cust_names)
         self.assertIn("find_eligible_collaboration_partners", art_names)
         self.assertNotIn("get_my_team_bookings", art_names)
+
+    def test_website_guide_faq_and_support_policies(self):
+        nav = get_platform_policies("navigation")
+        self.assertIn("navigation_guide", nav["policies"])
+        self.assertIn("/artists", nav["policies"]["navigation_guide"]["explore_artists"])
+        self.assertIn("/customer-dashboard", nav["policies"]["navigation_guide"]["customer_dashboard"])
+        self.assertIn("/artist-dashboard", nav["policies"]["navigation_guide"]["artist_dashboard"])
+
+        faq = get_platform_policies("faq")
+        self.assertIn("faq", faq["policies"])
+        self.assertIn("8.00%", faq["policies"]["faq"]["payments_and_refunds"])
+        self.assertIn("Help & Support", faq["policies"]["faq"]["account_support"])
+
+        sys_cust = build_system_instruction("customer")
+        self.assertIn("WEBSITE GUIDE & SUPPORT ROUTES", sys_cust)
+        self.assertIn("/customer-dashboard", sys_cust)

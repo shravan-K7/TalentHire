@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import gsap from 'gsap';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
 import HeroLocationAutocomplete from '../components/common/HeroLocationAutocomplete';
@@ -132,9 +133,144 @@ const CATEGORIES = [
   },
 ];
 
+const HERO_SLIDES = [
+  {
+    src: '/images/hero-stage.jpg',
+    alt: 'Live band and vocalist performing on stage',
+    caption: 'Live Bands & Vocalists',
+  },
+  {
+    src: '/images/hero-dj.jpg',
+    alt: 'Live DJ performing at an evening celebration',
+    caption: 'Live DJs & Producers',
+  },
+  {
+    src: '/images/hero-dance.jpg',
+    alt: 'Contemporary dance group performing on stage',
+    caption: 'Dance Troupes & Choreographers',
+  },
+  {
+    src: '/images/hero-orchestra.jpg',
+    alt: 'Classical violinist and acoustic ensemble performing at an evening gala',
+    caption: 'Acoustic & Classical Ensembles',
+  },
+];
+
 function Home({ user, onLogout, navigate }) {
   const revealRoot = useRef(null);
   useScrollReveal(revealRoot);
+  // Hero carousel state & GSAP refs
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [carouselPaused, setCarouselPaused] = useState(false);
+  const slideRefs = useRef([]);
+  const captionRef = useRef(null);
+  const prevSlideRef = useRef(0);
+  const directionRef = useRef(1);
+
+  function goToSlide(nextIndex, dir = 1) {
+    directionRef.current = dir;
+    setActiveSlide(nextIndex);
+  }
+
+  useEffect(() => {
+    if (carouselPaused) return undefined;
+    const timer = setInterval(() => {
+      directionRef.current = 1;
+      setActiveSlide((prev) => (prev + 1) % HERO_SLIDES.length);
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [carouselPaused]);
+
+  useEffect(() => {
+    const slides = slideRefs.current;
+    const incoming = slides[activeSlide];
+    const prevIdx = prevSlideRef.current;
+    const outgoing = prevIdx !== activeSlide ? slides[prevIdx] : null;
+    const dir = directionRef.current;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const ctx = gsap.context(() => {
+      if (!incoming) return;
+
+      const incomingImg = incoming.querySelector('img');
+
+      if (!outgoing) {
+        // Initial mount: show active slide cleanly and hide others
+        slides.forEach((el, idx) => {
+          if (!el) return;
+          gsap.set(el, {
+            opacity: idx === activeSlide ? 1 : 0,
+            xPercent: 0,
+            scale: 1,
+            zIndex: idx === activeSlide ? 2 : 0,
+            pointerEvents: idx === activeSlide ? 'auto' : 'none',
+          });
+        });
+        if (incomingImg && !reducedMotion) {
+          gsap.fromTo(
+            incomingImg,
+            { scale: 1 },
+            { scale: 1.05, duration: 4.5, ease: 'none', overwrite: 'auto' }
+          );
+        }
+        return;
+      }
+
+      gsap.killTweensOf([incoming, outgoing, incomingImg, captionRef.current]);
+
+      if (reducedMotion) {
+        gsap.set(outgoing, { zIndex: 1, pointerEvents: 'none' });
+        gsap.set(incoming, { zIndex: 2, xPercent: 0, scale: 1, pointerEvents: 'auto' });
+        gsap.to(outgoing, { opacity: 0, duration: 0.25, ease: 'power1.out' });
+        gsap.fromTo(incoming, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: 'power1.out' });
+      } else {
+        gsap.set(outgoing, { zIndex: 1, opacity: 1, scale: 1, pointerEvents: 'none' });
+        gsap.set(incoming, { zIndex: 2, opacity: 1, scale: 1, pointerEvents: 'auto' });
+
+        gsap.fromTo(
+          outgoing,
+          { xPercent: 0 },
+          {
+            xPercent: -100 * dir,
+            duration: 0.75,
+            ease: 'power3.inOut',
+          }
+        );
+
+        gsap.fromTo(
+          incoming,
+          { xPercent: 100 * dir },
+          {
+            xPercent: 0,
+            duration: 0.75,
+            ease: 'power3.inOut',
+          }
+        );
+
+        if (incomingImg) {
+          gsap.fromTo(
+            incomingImg,
+            { scale: 1 },
+            { scale: 1.04, duration: 4.5, ease: 'none', overwrite: 'auto' }
+          );
+        }
+
+        if (captionRef.current) {
+          gsap.fromTo(
+            captionRef.current,
+            { y: 8, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.45, delay: 0.15, ease: 'power2.out' }
+          );
+        }
+      }
+    });
+
+    prevSlideRef.current = activeSlide;
+    return () => ctx.revert();
+  }, [activeSlide]);
   // Search form fields
   const [eventType, setEventType] = useState('');
   const [city, setCity] = useState('');
@@ -373,14 +509,77 @@ function Home({ user, onLogout, navigate }) {
               </div>
             </div>
 
-            {/* Right Hero Image Card */}
+            {/* Right Hero Image Carousel */}
             <div className="layout-hero-right">
-              <div className="hero-image-card">
-                <img
-                  src="/images/hero-stage.jpg"
-                  alt="Live performing artists on stage"
-                  className="hero-image-img"
-                />
+              <div
+                className="hero-image-card hero-carousel"
+                onMouseEnter={() => setCarouselPaused(true)}
+                onMouseLeave={() => setCarouselPaused(false)}
+                role="region"
+                aria-roledescription="carousel"
+                aria-label="Featured artist performance showcase"
+              >
+                {HERO_SLIDES.map((slide, idx) => (
+                  <div
+                    key={slide.src}
+                    ref={(el) => {
+                      slideRefs.current[idx] = el;
+                    }}
+                    className={`hero-carousel-slide${idx === activeSlide ? ' active' : ''}`}
+                    aria-hidden={idx !== activeSlide}
+                  >
+                    <img
+                      src={slide.src}
+                      alt={slide.alt}
+                      className="hero-image-img"
+                    />
+                  </div>
+                ))}
+
+                <div className="hero-carousel-scrim" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  className="hero-carousel-arrow prev"
+                  aria-label="Previous slide"
+                  onClick={() =>
+                    goToSlide((activeSlide - 1 + HERO_SLIDES.length) % HERO_SLIDES.length, -1)
+                  }
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+
+                <button
+                  type="button"
+                  className="hero-carousel-arrow next"
+                  aria-label="Next slide"
+                  onClick={() => goToSlide((activeSlide + 1) % HERO_SLIDES.length, 1)}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+
+                <div className="hero-carousel-footer">
+                  <span ref={captionRef} className="hero-carousel-caption">
+                    {HERO_SLIDES[activeSlide].caption}
+                  </span>
+                  <div className="hero-carousel-dots" role="tablist" aria-label="Choose slide">
+                    {HERO_SLIDES.map((slide, idx) => (
+                      <button
+                        key={slide.src}
+                        type="button"
+                        role="tab"
+                        aria-selected={idx === activeSlide}
+                        aria-label={`Show slide ${idx + 1}: ${slide.caption}`}
+                        className={`hero-carousel-dot${idx === activeSlide ? ' active' : ''}`}
+                        onClick={() => goToSlide(idx, idx >= activeSlide ? 1 : -1)}
+                      />
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
