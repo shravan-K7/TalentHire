@@ -173,6 +173,10 @@ export default function TeamDetails({
                 <img
                   src={team.profile_image}
                   alt={team.name}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = "/images/hero-stage.jpg";
+                  }}
                   style={{
                     width: "120px",
                     height: "120px",
@@ -333,6 +337,10 @@ export default function TeamDetails({
                   <img
                     src={m.profile_image}
                     alt={m.stage_name}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = "/images/hero-stage.jpg";
+                    }}
                     style={{ width: "54px", height: "54px", borderRadius: "50%", objectFit: "cover", border: "2px solid #333", flexShrink: 0 }}
                   />
                 ) : (
@@ -710,6 +718,10 @@ export default function TeamDetails({
                       <img
                         src={item.thumbnail_url || item.thumbnail || item.media_url || item.media_file}
                         alt={item.title}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = "/images/hero-stage.jpg";
+                        }}
                         style={{ width: "100%", height: "100%", objectFit: "cover" }}
                       />
                     ) : (

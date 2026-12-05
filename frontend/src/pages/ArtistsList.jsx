@@ -1177,6 +1177,10 @@ function ArtistsList({ user, onLogout, navigate }) {
                               src={t.profile_image}
                               alt={t.name}
                               className="team-card-avatar"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = '/images/hero-stage.jpg';
+                              }}
                             />
                           ) : (
                             <div className="team-card-avatar-placeholder">
