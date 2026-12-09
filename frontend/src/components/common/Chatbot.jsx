@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Bot } from "lucide-react";
+import { Bot, Sparkles, Snowflake } from "lucide-react";
 import { getCsrfToken } from "../../services/authService";
 import "../../css/Chatbot.css";
 
@@ -158,27 +158,32 @@ const GUEST_FAQ_ITEMS = [
   {
     question: "How do I register or get account support?",
     answer:
-      "Sign up as a Customer or Performing Artist on [Register](/register). For general help or platform contact details, visit [About & Contact](/about).",
+      "Sign up as a Customer or Performing Artist on [Register](/register). For general help or platform contact details, visit [Contact Us](/contact) or [About](/about).",
+  },
+  {
+    question: "Planning a Christmas or New Year event?",
+    answer:
+      "Peak December dates book quickly! Browse singers, live bands, DJs, and collaboration packages on [Explore Artists](/artists) and check each artist's availability calendar early before sending your request.",
   },
 ];
 
 const ROLE_CONFIG = {
   customer: {
-    subtitle: "Customer AI Assistant",
+    subtitle: "Holiday Event Concierge · Customer AI",
     welcome:
-      "Hi! I'm the TalentHire AI Assistant. Ask me about navigating TalentHire, finding artists by service district, bookings, Razorpay payments, refunds, or support.",
+      "Season's greetings! I'm the TalentHire AI Assistant. Looking to book live singers, DJs, bands, or teams for a Christmas or New Year celebration? Ask me about artist discovery, service districts, bookings, Razorpay payments, or refunds.",
     suggestions: [
+      "Find singers or DJs for a Christmas or New Year's Eve party",
       "How do I navigate TalentHire?",
       "Find DJs available in Kannur",
       "Show my upcoming bookings",
       "Check my payment status",
-      "Explain my cancellation policy",
     ],
   },
   artist: {
-    subtitle: "Artist AI Assistant",
+    subtitle: "Holiday Event Concierge · Artist AI",
     welcome:
-      "Hi! I'm the TalentHire AI Assistant for Performing Artists. Ask me about navigating your dashboard, service coverage, eligible collaboration partners, team bookings, earnings, or contacting admin.",
+      "Season's greetings! I'm the TalentHire AI Assistant for Performing Artists. Ask me about December bookings, updating your availability, collaboration teams, earnings, or contacting admin.",
     suggestions: [
       "How do I navigate my Artist Dashboard?",
       "Which artists can I invite to my team?",
@@ -203,6 +208,17 @@ function Chatbot({ user, navigate }) {
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const tempIdRef = useRef(0);
+  const [headerSparkle, setHeaderSparkle] = useState(false);
+  const [holidayFlurry, setHolidayFlurry] = useState(false);
+  const sparkleTimerRef = useRef(null);
+  const flurryTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (sparkleTimerRef.current) clearTimeout(sparkleTimerRef.current);
+      if (flurryTimerRef.current) clearTimeout(flurryTimerRef.current);
+    };
+  }, []);
 
   const isAuthenticated = Boolean(user);
   const uiRole =
@@ -268,6 +284,18 @@ function Chatbot({ user, navigate }) {
   async function sendMessageText(rawText) {
     const trimmed = rawText.trim();
     if (!trimmed || sending || resetting || !isAuthenticated) return;
+
+    if (/(abracadabra|jingle|merry\s*christmas|santa|xmas)/i.test(trimmed)) {
+      setHeaderSparkle(true);
+      if (sparkleTimerRef.current) clearTimeout(sparkleTimerRef.current);
+      sparkleTimerRef.current = setTimeout(() => setHeaderSparkle(false), 2600);
+    }
+
+    if (/(jingle|merry\s*christmas|santa|xmas|snow)/i.test(trimmed)) {
+      setHolidayFlurry(true);
+      if (flurryTimerRef.current) clearTimeout(flurryTimerRef.current);
+      flurryTimerRef.current = setTimeout(() => setHolidayFlurry(false), 3200);
+    }
 
     setError("");
     setInputValue("");
@@ -364,20 +392,33 @@ function Chatbot({ user, navigate }) {
           className="chatbot-window"
           aria-label="TalentHire AI Assistant"
         >
-          <header className="chatbot-header">
+          <header className={`chatbot-header festive-header ${headerSparkle ? "sparkle-active" : ""}`}>
             <div className="chatbot-header-info">
               <div className="chatbot-header-icon">
-                <Bot
-                  size={20}
-                  color="#FF5722"
-                  strokeWidth={2.2}
-                  aria-hidden="true"
-                />
+                {headerSparkle ? (
+                  <Sparkles
+                    size={20}
+                    color="#FFB74D"
+                    strokeWidth={2.2}
+                    className="chatbot-sparkle-icon"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Bot
+                    size={20}
+                    color="#FF5722"
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                  />
+                )}
               </div>
               <div>
-                <strong>TalentHire AI</strong>
+                <strong className="chatbot-header-title-row">
+                  TalentHire AI
+                  <Snowflake size={13} className="chatbot-header-snowflake" aria-hidden="true" />
+                </strong>
                 <small>
-                  {isAuthenticated ? roleConfig.subtitle : "Support Assistant"}
+                  {isAuthenticated ? roleConfig.subtitle : "Holiday Event Concierge"}
                 </small>
               </div>
             </div>
@@ -417,12 +458,21 @@ function Chatbot({ user, navigate }) {
             </div>
           </header>
 
-          <div className="chatbot-messages">
+          <div className={`chatbot-messages${holidayFlurry ? " holiday-flurry" : ""}`}>
+            {holidayFlurry && (
+              <div className="chatbot-flurry-overlay" aria-hidden="true">
+                {Array.from({ length: 12 }).map((_, idx) => (
+                  <span key={idx} className={`chatbot-flurry-flake flake-${idx % 6}`}>
+                    ❄
+                  </span>
+                ))}
+              </div>
+            )}
             {!isAuthenticated ? (
               <div className="chatbot-auth-gate">
                 <div className="chat-message assistant">
                   <FormattedMessage
-                    content="Welcome to TalentHire! Explore our quick answers below or sign in as a Customer or Performing Artist for personalized AI assistance."
+                    content="Season's greetings! Welcome to TalentHire — explore our quick answers below or sign in to find singers, DJs, bands, or entertainers for your holiday and year-end events."
                     onNavigate={handleInternalNavigate}
                   />
                 </div>
@@ -658,7 +708,7 @@ function Chatbot({ user, navigate }) {
 
       <button
         type="button"
-        className={`chatbot-toggle ${isOpen ? "open" : ""}`}
+        className={`chatbot-toggle festive-toggle ${isOpen ? "open" : ""}`}
         onClick={() => setIsOpen((previous) => !previous)}
         aria-label={isOpen ? "Close Support" : "TalentHire AI Assistant"}
         title={isOpen ? "Close Support" : "TalentHire AI Assistant"}

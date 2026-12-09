@@ -415,6 +415,26 @@
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
 
+.artist-card-magic-flip {
+  animation: magicCardTrick 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes magicCardTrick {
+  0% {
+    transform: perspective(800px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+  45% {
+    transform: perspective(800px) rotateY(90deg) scale(0.92);
+    opacity: 0.15;
+    box-shadow: 0 0 28px rgba(255, 183, 77, 0.55);
+  }
+  100% {
+    transform: perspective(800px) rotateY(360deg) scale(1);
+    opacity: 1;
+  }
+}
+
 /* A. Card Media Preview Container */
 .card-media-box {
   background: #1d2029;

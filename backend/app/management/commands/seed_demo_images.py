@@ -15,14 +15,15 @@ from app.models import (
     CollaborationTeamPortfolio,
     Portfolio,
 )
+from app.services.image_utils import convert_to_webp_content_file
 
 
 MANIFEST_PATH = Path(__file__).resolve().parent / "demo_images_manifest.json"
 
 
-def _download_image(url: str, fallback_url: str = "", timeout: int = 20) -> tuple[bytes, str]:
-    """Download an image from a verified HTTPS URL (preferring thumbnail size) with 429 backoff."""
-    targets = [u for u in (url, fallback_url) if u]
+def _download_webp(item: dict, filename_stem: str, max_size: tuple[int, int], timeout: int = 20) -> tuple[ContentFile, int, int]:
+    """Download an image (preferring thumbnail size) with 429 backoff and convert to optimized WebP."""
+    targets = [u for u in (item.get("thumb"), item.get("url")) if u]
     last_err = None
     for target in targets:
         for attempt in range(3):
@@ -39,8 +40,7 @@ def _download_image(url: str, fallback_url: str = "", timeout: int = 20) -> tupl
                     data = resp.read()
                     if len(data) < 2048:
                         raise ValueError(f"Image payload too small ({len(data)} bytes) for {target}")
-                    ext = "png" if "png" in content_type else "webp" if "webp" in content_type else "jpg"
-                    return data, ext
+                    return convert_to_webp_content_file(data, filename_stem=filename_stem, max_size=max_size)
             except urllib.error.HTTPError as exc:
                 last_err = exc
                 if exc.code == 429 and attempt < 2:
@@ -121,7 +121,7 @@ class Command(BaseCommand):
             stats["artists_processed"] += 1
             category_name = artist.category.name if artist.category else entry.get("category", "Performance")
 
-            # Profile image (ImageField -> download into MEDIA_ROOT)
+            # Profile image (ImageField -> download and convert to WebP in MEDIA_ROOT)
             prof_item = entry.get("profile_image")
             if prof_item:
                 if artist.profile_image and not replace_demo:
@@ -131,49 +131,69 @@ class Command(BaseCommand):
                     stats["artist_profiles_assigned"] += 1
                 else:
                     try:
-                        dl_url = prof_item.get("thumb") or prof_item["url"]
-                        data, ext = _download_image(dl_url, fallback_url=prof_item["url"])
+                        webp_file, _, _ = _download_webp(prof_item, f"{username}_profile", max_size=(640, 640))
                         if artist.profile_image:
                             artist.profile_image.delete(save=False)
-                        filename = f"{username}_profile.{ext}"
-                        artist.profile_image.save(filename, ContentFile(data), save=True)
+                        artist.profile_image.save(webp_file.name, webp_file, save=True)
                         stats["artist_profiles_assigned"] += 1
-                        time.sleep(0.5)
+                        time.sleep(0.4)
                     except Exception as exc:
                         stats["failures"].append(f"Artist {username} profile: {exc}")
 
-            # Portfolio items (URLField -> store verified media_url + attribution)
+            # Portfolio items (local WebP media_file + original media_url & attribution)
             manifest_urls = [p["url"] for p in entry.get("portfolio_images", [])]
             if replace_demo and not dry_run:
-                Portfolio.objects.filter(artist=artist).exclude(media_url__in=manifest_urls).delete()
+                for old_item in Portfolio.objects.filter(artist=artist).exclude(media_url__in=manifest_urls):
+                    if old_item.media_file:
+                        old_item.media_file.delete(save=False)
+                    old_item.delete()
 
             for idx, p_item in enumerate(entry.get("portfolio_images", [])):
                 url = p_item["url"]
-                exists = Portfolio.objects.filter(artist=artist, media_url=url).exists()
-                if exists:
+                existing = Portfolio.objects.filter(artist=artist, media_url=url).first()
+                if existing and existing.media_file and existing.media_file.name.endswith(".webp"):
                     stats["artist_portfolios_skipped"] += 1
                     continue
                 if dry_run:
                     self.stdout.write(f"[DRY-RUN] Artist {username}: would add portfolio {url}")
                     stats["artist_portfolios_created"] += 1
                 else:
-                    title_raw = (p_item.get("title") or "").strip()
-                    title = title_raw[:140] if title_raw else f"{artist.stage_name} — {category_name} Showcase {idx + 1}"
-                    with transaction.atomic():
-                        Portfolio.objects.create(
-                            artist=artist,
-                            title=title,
-                            description=_build_attribution(p_item, category_name),
-                            item_type=Portfolio.ItemType.PHOTO,
-                            media_url=url,
-                            thumbnail_url=url,
-                            dimensions=f"{p_item.get('width', '')}x{p_item.get('height', '')}".strip("x"),
-                            format_ext="jpg",
-                            is_featured=(idx == 0),
-                            is_public=True,
-                            display_order=idx + 1,
-                        )
-                    stats["artist_portfolios_created"] += 1
+                    try:
+                        webp_file, w, h = _download_webp(p_item, f"{username}_port_{idx + 1}", max_size=(1200, 1200))
+                        title_raw = (p_item.get("title") or "").strip()
+                        title = title_raw[:140] if title_raw else f"{artist.stage_name} — {category_name} Showcase {idx + 1}"
+                        mb_opt = webp_file.size / (1024 * 1024)
+                        fsize = f"{mb_opt:.1f} MB" if mb_opt >= 1 else f"{max(1, int(webp_file.size / 1024))} KB"
+                        with transaction.atomic():
+                            if existing:
+                                if existing.media_file:
+                                    existing.media_file.delete(save=False)
+                                existing.media_file.save(webp_file.name, webp_file, save=False)
+                                existing.thumbnail_url = ""
+                                existing.dimensions = f"{w} × {h}"
+                                existing.file_size = fsize
+                                existing.format_ext = "WEBP"
+                                existing.save()
+                            else:
+                                Portfolio.objects.create(
+                                    artist=artist,
+                                    title=title,
+                                    description=_build_attribution(p_item, category_name),
+                                    item_type=Portfolio.ItemType.PHOTO,
+                                    media_url=url,
+                                    media_file=webp_file,
+                                    thumbnail_url="",
+                                    dimensions=f"{w} × {h}",
+                                    file_size=fsize,
+                                    format_ext="WEBP",
+                                    is_featured=(idx == 0),
+                                    is_public=True,
+                                    display_order=idx + 1,
+                                )
+                        stats["artist_portfolios_created"] += 1
+                        time.sleep(0.35)
+                    except Exception as exc:
+                        stats["failures"].append(f"Artist {username} portfolio {idx + 1}: {exc}")
 
         # 2. Seed collaboration teams
         for t_entry in manifest.get("teams", []):
@@ -203,14 +223,12 @@ class Command(BaseCommand):
                     stats["team_profiles_assigned"] += 1
                 else:
                     try:
-                        dl_url = t_prof.get("thumb") or t_prof["url"]
-                        data, ext = _download_image(dl_url, fallback_url=t_prof["url"])
+                        webp_file, _, _ = _download_webp(t_prof, f"team_{team.id}_profile", max_size=(600, 600))
                         if team.profile_image:
                             team.profile_image.delete(save=False)
-                        filename = f"team_{team.id}_profile.{ext}"
-                        team.profile_image.save(filename, ContentFile(data), save=True)
+                        team.profile_image.save(webp_file.name, webp_file, save=True)
                         stats["team_profiles_assigned"] += 1
-                        time.sleep(0.5)
+                        time.sleep(0.4)
                     except Exception as exc:
                         stats["failures"].append(f"Team #{team.id} profile: {exc}")
 
@@ -224,49 +242,69 @@ class Command(BaseCommand):
                     stats["team_covers_assigned"] += 1
                 else:
                     try:
-                        dl_url = t_cov.get("thumb") or t_cov["url"]
-                        data, ext = _download_image(dl_url, fallback_url=t_cov["url"])
+                        webp_file, _, _ = _download_webp(t_cov, f"team_{team.id}_cover", max_size=(1400, 900))
                         if team.cover_image:
                             team.cover_image.delete(save=False)
-                        filename = f"team_{team.id}_cover.{ext}"
-                        team.cover_image.save(filename, ContentFile(data), save=True)
+                        team.cover_image.save(webp_file.name, webp_file, save=True)
                         stats["team_covers_assigned"] += 1
-                        time.sleep(0.5)
+                        time.sleep(0.4)
                     except Exception as exc:
                         stats["failures"].append(f"Team #{team.id} cover: {exc}")
 
             # Team portfolio items
             t_manifest_urls = [p["url"] for p in t_entry.get("portfolio_images", [])]
             if replace_demo and not dry_run:
-                CollaborationTeamPortfolio.objects.filter(team=team).exclude(media_url__in=t_manifest_urls).delete()
+                for old_tp in CollaborationTeamPortfolio.objects.filter(team=team).exclude(media_url__in=t_manifest_urls):
+                    if old_tp.media_file:
+                        old_tp.media_file.delete(save=False)
+                    old_tp.delete()
 
             for idx, tp_item in enumerate(t_entry.get("portfolio_images", [])):
                 url = tp_item["url"]
-                exists = CollaborationTeamPortfolio.objects.filter(team=team, media_url=url).exists()
-                if exists:
+                existing = CollaborationTeamPortfolio.objects.filter(team=team, media_url=url).first()
+                if existing and existing.media_file and existing.media_file.name.endswith(".webp"):
                     stats["team_portfolios_skipped"] += 1
                     continue
                 if dry_run:
                     self.stdout.write(f"[DRY-RUN] Team #{team.id} ({team.name}): would add portfolio {url}")
                     stats["team_portfolios_created"] += 1
                 else:
-                    title_raw = (tp_item.get("title") or "").strip()
-                    title = title_raw[:140] if title_raw else f"{team.name} — Performance {idx + 1}"
-                    with transaction.atomic():
-                        CollaborationTeamPortfolio.objects.create(
-                            team=team,
-                            title=title,
-                            description=_build_attribution(tp_item, t_cat),
-                            item_type=CollaborationTeamPortfolio.ItemType.PHOTO,
-                            media_url=url,
-                            thumbnail_url=url,
-                            dimensions=f"{tp_item.get('width', '')}x{tp_item.get('height', '')}".strip("x"),
-                            format_ext="jpg",
-                            is_featured=(idx == 0),
-                            is_public=True,
-                            display_order=idx + 1,
-                        )
-                    stats["team_portfolios_created"] += 1
+                    try:
+                        webp_file, w, h = _download_webp(tp_item, f"team_{team.id}_port_{idx + 1}", max_size=(1200, 1200))
+                        title_raw = (tp_item.get("title") or "").strip()
+                        title = title_raw[:140] if title_raw else f"{team.name} — Performance {idx + 1}"
+                        mb_opt = webp_file.size / (1024 * 1024)
+                        fsize = f"{mb_opt:.1f} MB" if mb_opt >= 1 else f"{max(1, int(webp_file.size / 1024))} KB"
+                        with transaction.atomic():
+                            if existing:
+                                if existing.media_file:
+                                    existing.media_file.delete(save=False)
+                                existing.media_file.save(webp_file.name, webp_file, save=False)
+                                existing.thumbnail_url = ""
+                                existing.dimensions = f"{w} × {h}"
+                                existing.file_size = fsize
+                                existing.format_ext = "WEBP"
+                                existing.save()
+                            else:
+                                CollaborationTeamPortfolio.objects.create(
+                                    team=team,
+                                    title=title,
+                                    description=_build_attribution(tp_item, t_cat),
+                                    item_type=CollaborationTeamPortfolio.ItemType.PHOTO,
+                                    media_url=url,
+                                    media_file=webp_file,
+                                    thumbnail_url="",
+                                    dimensions=f"{w} × {h}",
+                                    file_size=fsize,
+                                    format_ext="WEBP",
+                                    is_featured=(idx == 0),
+                                    is_public=True,
+                                    display_order=idx + 1,
+                                )
+                        stats["team_portfolios_created"] += 1
+                        time.sleep(0.35)
+                    except Exception as exc:
+                        stats["failures"].append(f"Team #{team.id} portfolio {idx + 1}: {exc}")
 
         self.stdout.write("\n=== SEED DEMO IMAGES SUMMARY ===")
         for k, v in stats.items():

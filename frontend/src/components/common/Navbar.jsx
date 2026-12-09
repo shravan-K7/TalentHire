@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import SantaHat from './SantaHat';
 import '../../css/Navbar.css';
 
 function Navbar({ user, onLogout, currentPath = '/', navigate }) {
@@ -73,7 +74,14 @@ function Navbar({ user, onLogout, currentPath = '/', navigate }) {
     <header className="site-header">
       <nav className="site-navbar">
         <a href="/" className="navbar-brand" onClick={(event) => goTo(event, '/')}>
-          <span className="navbar-brand-white">Talent</span><span className="navbar-brand-orange">Hire</span>
+          <span className="navbar-brand-white">
+            <span className="navbar-logo-t-wrap">
+              T
+              <SantaHat className="navbar-santa-hat" size={35} />
+            </span>
+            alent
+          </span>
+          <span className="navbar-brand-orange">Hire</span>
         </a>
 
         <button

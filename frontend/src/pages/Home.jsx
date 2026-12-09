@@ -162,6 +162,8 @@ function Home({ user, onLogout, navigate }) {
   // Hero carousel state & GSAP refs
   const [activeSlide, setActiveSlide] = useState(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
+  const [eqActive, setEqActive] = useState(false);
+  const captionClicksRef = useRef(0);
   const slideRefs = useRef([]);
   const captionRef = useRef(null);
   const prevSlideRef = useRef(0);
@@ -512,7 +514,7 @@ function Home({ user, onLogout, navigate }) {
             {/* Right Hero Image Carousel */}
             <div className="layout-hero-right">
               <div
-                className="hero-image-card hero-carousel"
+                className={`hero-image-card hero-carousel${eqActive ? ' hero-carousel--eq' : ''}`}
                 onMouseEnter={() => setCarouselPaused(true)}
                 onMouseLeave={() => setCarouselPaused(false)}
                 role="region"
@@ -563,7 +565,17 @@ function Home({ user, onLogout, navigate }) {
                 </button>
 
                 <div className="hero-carousel-footer">
-                  <span ref={captionRef} className="hero-carousel-caption">
+                  <span
+                    ref={captionRef}
+                    className="hero-carousel-caption"
+                    onClick={() => {
+                      captionClicksRef.current += 1;
+                      if (captionClicksRef.current >= 3) {
+                        captionClicksRef.current = 0;
+                        setEqActive((prev) => !prev);
+                      }
+                    }}
+                  >
                     {HERO_SLIDES[activeSlide].caption}
                   </span>
                   <div className="hero-carousel-dots" role="tablist" aria-label="Choose slide">

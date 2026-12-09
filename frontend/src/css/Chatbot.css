@@ -41,6 +41,8 @@
 
 /* Header */
 .chatbot-header {
+  position: relative;
+  overflow: hidden;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -48,6 +50,50 @@
   background: #212121;
   border-bottom: 1px solid #333333;
   gap: 12px;
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.chatbot-header.sparkle-active {
+  background: #2a1d17;
+  border-bottom-color: rgba(255, 167, 38, 0.65);
+}
+
+.chatbot-header.sparkle-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 183, 77, 0.28) 45%,
+    rgba(255, 87, 34, 0.25) 55%,
+    transparent 80%
+  );
+  transform: translateX(-100%);
+  animation: chatbotMagicSweep 1.1s ease-in-out 2;
+  pointer-events: none;
+}
+
+.chatbot-sparkle-icon {
+  animation: chatbotSparklePop 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes chatbotMagicSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes chatbotSparklePop {
+  from {
+    transform: scale(0.9) rotate(-10deg);
+  }
+  to {
+    transform: scale(1.18) rotate(12deg);
+  }
 }
 
 .chatbot-header-info {
@@ -69,10 +115,72 @@
 }
 
 .chatbot-header-info strong {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 16px;
   color: #f7f7f7;
   font-weight: 700;
+}
+
+.chatbot-header-snowflake {
+  color: rgba(255, 255, 255, 0.72);
+  animation: chatbotSnowSpin 8s linear infinite;
+}
+
+.chatbot-header.festive-header {
+  background: linear-gradient(135deg, #212121 0%, #271b18 100%);
+}
+
+@keyframes chatbotSnowSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Holiday flurry inside messages */
+.chatbot-messages {
+  position: relative;
+}
+
+.chatbot-flurry-overlay {
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.chatbot-flurry-flake {
+  position: absolute;
+  top: -10px;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  animation: chatbotFlurryFall 2.6s ease-in forwards;
+}
+
+.chatbot-flurry-flake.flake-0 { left: 8%; animation-delay: 0s; }
+.chatbot-flurry-flake.flake-1 { left: 24%; animation-delay: 0.25s; font-size: 10px; }
+.chatbot-flurry-flake.flake-2 { left: 42%; animation-delay: 0.1s; }
+.chatbot-flurry-flake.flake-3 { left: 58%; animation-delay: 0.35s; font-size: 14px; }
+.chatbot-flurry-flake.flake-4 { left: 74%; animation-delay: 0.15s; }
+.chatbot-flurry-flake.flake-5 { left: 88%; animation-delay: 0.4s; font-size: 11px; }
+
+@keyframes chatbotFlurryFall {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(280px) rotate(180deg);
+    opacity: 0;
+  }
 }
 
 .chatbot-header-info small {
@@ -442,6 +550,14 @@
 
 .chatbot-toggle:not(.open)::after {
   animation-delay: 1.3s;
+}
+
+.chatbot-toggle.festive-toggle:not(.open)::before {
+  border-color: rgba(229, 57, 53, 0.72);
+}
+
+.chatbot-toggle.festive-toggle:not(.open)::after {
+  border-color: rgba(255, 255, 255, 0.55);
 }
 
 .chatbot-toggle:hover {

@@ -115,6 +115,7 @@ function ArtistsList({ user, onLogout, navigate }) {
   const [teamDistrict, setTeamDistrict] = useState('');
   const [teamDistricts, setTeamDistricts] = useState([]);
   const [teamSort, setTeamSort] = useState('recent');
+  const [magicFlipId, setMagicFlipId] = useState(null);
 
   const todayIso = useMemo(() => {
     const d = new Date();
@@ -892,10 +893,13 @@ function ArtistsList({ user, onLogout, navigate }) {
                   (artist.bio || artist.additional_information || '').trim() ||
                   'Available for weddings, corporate events, and live stage performances.';
 
+                const isMagician = displayCategory.toLowerCase().includes('magic');
+                const isMagicFlipping = magicFlipId === artist.id;
+
                 return (
                   <article
                     key={artist.id}
-                    className="artist-card-v3"
+                    className={`artist-card-v3${isMagicFlipping ? ' artist-card-magic-flip' : ''}`}
                     data-reveal
                     onClick={() => handleCardClick(artist.id)}
                     tabIndex={0}
@@ -930,7 +934,27 @@ function ArtistsList({ user, onLogout, navigate }) {
                         <h2 className="card-artist-name" title={artist.stage_name}>
                           {artist.stage_name}
                         </h2>
-                        <p className="card-artist-category">{displayCategory}</p>
+                        <p
+                          className={`card-artist-category${isMagician ? ' card-category-magic' : ''}`}
+                          onClick={(e) => {
+                            if (!isMagician) return;
+                            e.stopPropagation();
+                            setMagicFlipId(artist.id);
+                            setTimeout(() => {
+                              setMagicFlipId((curr) => (curr === artist.id ? null : curr));
+                            }, 850);
+                          }}
+                          onDoubleClick={(e) => {
+                            if (!isMagician) return;
+                            e.stopPropagation();
+                            setMagicFlipId(artist.id);
+                            setTimeout(() => {
+                              setMagicFlipId((curr) => (curr === artist.id ? null : curr));
+                            }, 850);
+                          }}
+                        >
+                          {displayCategory}
+                        </p>
                         <div className="card-rating-row">
                           <Star size={14} className="card-star-icon" aria-hidden="true" />
                           <span className="card-rating-score">{ratingValue}</span>

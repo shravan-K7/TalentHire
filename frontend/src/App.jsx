@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import Lenis from "lenis";
+import "lenis/dist/lenis.css";
 
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -9,6 +11,7 @@ import Navbar from "./components/common/Navbar";
 import { getCurrentUser, logoutUser, getCsrfToken } from "./services/authService";
 import Chatbot from "./components/common/Chatbot";
 import ChatbotIntroModal from "./components/common/ChatbotIntroModal";
+import SnowCursor from "./components/common/SnowCursor";
 import ArtistRegistration from "./components/artist/ArtistRegistration";
 import CustomerDashboard from "./pages/CustomerDashboard";
 import ArtistDashboard from "./pages/ArtistDashboard";
@@ -58,6 +61,49 @@ function App() {
   const [checking, setChecking] = useState(true);
   const [sessionError, setSessionError] = useState("");
   const [currentPath, setCurrentPath] = useState(window.location.pathname + window.location.search);
+  const lenisRef = useRef(null);
+
+  useEffect(() => {
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) return undefined;
+
+    const lenis = new Lenis({
+      lerp: 0.1,
+      smoothWheel: true,
+      prevent: (node) => {
+        let el = node;
+        while (el && el !== document.body && el !== document.documentElement) {
+          const style = window.getComputedStyle(el);
+          const overflowY = style.overflowY;
+          if (
+            (overflowY === "auto" || overflowY === "scroll") &&
+            el.scrollHeight > el.clientHeight
+          ) {
+            return true;
+          }
+          el = el.parentElement;
+        }
+        return false;
+      },
+    });
+
+    lenisRef.current = lenis;
+    let rafId = 0;
+    const raf = (time) => {
+      lenis.raf(time);
+      rafId = requestAnimationFrame(raf);
+    };
+    rafId = requestAnimationFrame(raf);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      lenis.destroy();
+      lenisRef.current = null;
+    };
+  }, []);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [introModalState, setIntroModalState] = useState({ open: false, role: "customer" });
@@ -123,7 +169,11 @@ function App() {
       setCurrentPath(path);
     }
     if (!path.includes("#")) {
-      window.scrollTo(0, 0);
+      if (lenisRef.current) {
+        lenisRef.current.scrollTo(0, { immediate: true });
+      } else {
+        window.scrollTo(0, 0);
+      }
     }
   }, []);
 
@@ -570,6 +620,7 @@ function App() {
 
       {!isLogin && !isRegister && !isAdminRoute && (
         <>
+          <SnowCursor />
           <Chatbot key={user?.id || "guest"} user={user} navigate={navigate} />
           <ChatbotIntroModal
             isOpen={introModalState.open}

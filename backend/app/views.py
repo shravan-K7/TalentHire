@@ -1039,6 +1039,17 @@ def artist_profile_view(request):
             with transaction.atomic():
                 artist = form.save(commit=False)
                 artist.user = request.user
+                if "profile_image" in request.FILES:
+                    try:
+                        from .services.image_utils import convert_to_webp_content_file
+                        webp_file, _, _ = convert_to_webp_content_file(
+                            request.FILES["profile_image"],
+                            filename_stem=f"artist_{request.user.username}_profile",
+                            max_size=(800, 800),
+                        )
+                        artist.profile_image = webp_file
+                    except Exception:
+                        pass
                 if loc_cleaned["has_state_key"] or loc_cleaned["has_district_key"]:
                     artist.country = loc_cleaned["country"]
                     artist.state = loc_cleaned["state"]
@@ -3253,7 +3264,16 @@ def customer_update_profile_view(request):
         phone = request.POST.get("phone", "").strip()
         location = request.POST.get("location", "").strip()
         if "profile_image" in request.FILES:
-            customer_profile.profile_image = request.FILES["profile_image"]
+            try:
+                from .services.image_utils import convert_to_webp_content_file
+                webp_file, _, _ = convert_to_webp_content_file(
+                    request.FILES["profile_image"],
+                    filename_stem=f"customer_{user.username}_profile",
+                    max_size=(600, 600),
+                )
+                customer_profile.profile_image = webp_file
+            except Exception:
+                customer_profile.profile_image = request.FILES["profile_image"]
     else:
         try:
             data = json.loads(request.body)
@@ -5375,10 +5395,16 @@ def artist_portfolio_view(request):
 
         if item_type == Portfolio.ItemType.PHOTO:
             try:
-                from PIL import Image
-                im = Image.open(media_file)
-                dimensions = f"{im.width} × {im.height}"
-                media_file.seek(0)
+                from .services.image_utils import convert_to_webp_content_file
+                media_file, w, h = convert_to_webp_content_file(
+                    media_file,
+                    filename_stem=filename,
+                    max_size=(1400, 1400),
+                )
+                dimensions = f"{w} × {h}"
+                format_ext = "WEBP"
+                mb_opt = media_file.size / (1024 * 1024)
+                file_size = f"{mb_opt:.1f} MB" if mb_opt >= 1 else f"{max(1, int(media_file.size / 1024))} KB"
             except Exception:
                 dimensions = "1920 × 1080"
         elif item_type == Portfolio.ItemType.VIDEO:
@@ -9140,7 +9166,16 @@ def artist_team_profile_update_view(request, team_id):
             return JsonResponse({"error": "Uploaded profile image file is invalid or corrupted."}, status=400)
         if team.profile_image:
             team.profile_image.delete(save=False)
-        team.profile_image = p_img
+        try:
+            from .services.image_utils import convert_to_webp_content_file
+            webp_logo, _, _ = convert_to_webp_content_file(
+                p_img,
+                filename_stem=f"team_{team.id}_profile",
+                max_size=(600, 600),
+            )
+            team.profile_image = webp_logo
+        except Exception:
+            team.profile_image = p_img
 
     if "cover_image" in request.FILES:
         c_img = request.FILES["cover_image"]
@@ -9154,7 +9189,16 @@ def artist_team_profile_update_view(request, team_id):
             return JsonResponse({"error": "Uploaded cover image file is invalid or corrupted."}, status=400)
         if team.cover_image:
             team.cover_image.delete(save=False)
-        team.cover_image = c_img
+        try:
+            from .services.image_utils import convert_to_webp_content_file
+            webp_cover, _, _ = convert_to_webp_content_file(
+                c_img,
+                filename_stem=f"team_{team.id}_cover",
+                max_size=(1600, 900),
+            )
+            team.cover_image = webp_cover
+        except Exception:
+            team.cover_image = c_img
 
     team.save()
 
@@ -9287,10 +9331,16 @@ def artist_team_portfolio_list_create_view(request, team_id):
 
         if item_type == CollaborationTeamPortfolio.ItemType.PHOTO:
             try:
-                from PIL import Image
-                im = Image.open(media_file)
-                dimensions = f"{im.width} × {im.height}"
-                media_file.seek(0)
+                from .services.image_utils import convert_to_webp_content_file
+                media_file, w, h = convert_to_webp_content_file(
+                    media_file,
+                    filename_stem=filename,
+                    max_size=(1400, 1400),
+                )
+                dimensions = f"{w} × {h}"
+                format_ext = "WEBP"
+                mb_opt = media_file.size / (1024 * 1024)
+                file_size = f"{mb_opt:.1f} MB" if mb_opt >= 1 else f"{max(1, int(media_file.size / 1024))} KB"
             except Exception:
                 dimensions = "1920 × 1080"
         elif item_type == CollaborationTeamPortfolio.ItemType.VIDEO:

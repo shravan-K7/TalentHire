@@ -56,6 +56,12 @@ html {
   font-size: 14px;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 html,
 body,
 #root {
