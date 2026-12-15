@@ -17,6 +17,7 @@ import {
   updateCustomerProfile,
   changeCustomerPassword,
   deactivateCustomerAccount,
+  cancelCustomerDeactivation,
   toggleFavoriteArtist,
   cancelCustomerBooking,
   fetchCustomerCancelPreview,
@@ -259,8 +260,11 @@ function CustomerDashboard({
   // Deactivate Modal State
   const [showDeactivateModal, setShowDeactivateModal] = useState(false);
   const [deactivatePassword, setDeactivatePassword] = useState("");
+  const [deactivateReason, setDeactivateReason] = useState("");
   const [deactivating, setDeactivating] = useState(false);
   const [deactivateError, setDeactivateError] = useState("");
+  const [deactivationOverride, setDeactivationOverride] = useState(null);
+  const [cancellingDeactivation, setCancellingDeactivation] = useState(false);
 
   // Action status toast
   const [toastMsg, setToastMsg] = useState("");
@@ -968,26 +972,37 @@ function CustomerDashboard({
     }
   }
 
-  // Handle Account Deactivation
+  // Handle Account Deactivation Request (Admin approval + 7-day auto-delete)
   async function handleDeactivateAccount() {
     setDeactivating(true);
     setDeactivateError("");
 
     try {
-      await deactivateCustomerAccount({
+      const res = await deactivateCustomerAccount({
         password: deactivatePassword,
+        reason: deactivateReason,
         confirm: true,
       });
+      setDeactivationOverride(res.deactivation_request || null);
+      setDeactivatePassword("");
+      setDeactivateReason("");
       setShowDeactivateModal(false);
-      if (onLogout) {
-        onLogout();
-      } else {
-        window.location.href = "/login";
-      }
     } catch (err) {
-      setDeactivateError(err.message || "Account deactivation failed.");
+      setDeactivateError(err.message || "Account deactivation request failed.");
     } finally {
       setDeactivating(false);
+    }
+  }
+
+  async function handleCancelDeactivation() {
+    setCancellingDeactivation(true);
+    try {
+      const res = await cancelCustomerDeactivation();
+      setDeactivationOverride(res.deactivation_request || null);
+    } catch (err) {
+      setDeactivateError(err.message || "Failed to cancel deactivation request.");
+    } finally {
+      setCancellingDeactivation(false);
     }
   }
 
@@ -1261,7 +1276,7 @@ function CustomerDashboard({
               <div className="cd-sidebar-user-name">
                 {profile.full_name || profile.username || user?.username}
               </div>
-              <div className="cd-sidebar-user-role">Customer</div>
+              {/* <div className="cd-sidebar-user-role">Customer</div> */}
             </div>
           </div>
 
@@ -1504,7 +1519,7 @@ function CustomerDashboard({
           {activeTab !== "bookings" && activeTab !== "booking-detail" && activeTab !== "payments" && (
             <div className="cd-content-topbar">
               <div className="cd-screen-heading-wrap">
-                <h1 className="cd-screen-title">{screenTitle}</h1>
+                {/* <h1 className="cd-screen-title">{screenTitle}</h1> */}
               </div>
 
               <div className="cd-topbar-actions">
@@ -1588,7 +1603,7 @@ function CustomerDashboard({
                       {profile.full_name || profile.username || "John Doe"}
                     </h2>
                     <p className="cd-profile-subtext">
-                      Customer, {profile.username || "Active Member"}
+                      Username: {profile.username || "Active Member"}
                     </p>
                   </div>
 
@@ -2215,17 +2230,78 @@ function CustomerDashboard({
 
                   <div className="cd-danger-zone-box">
                     <h3 className="cd-danger-heading">Danger Zone</h3>
-                    <p className="cd-danger-text">
-                      Deactivating your account will disable your bookings and
-                      profile access immediately.
-                    </p>
-                    <button
-                      type="button"
-                      className="cd-btn-danger"
-                      onClick={() => setShowDeactivateModal(true)}
-                    >
-                      Deactivate Account
-                    </button>
+                    {(() => {
+                      const activeDeact =
+                        deactivationOverride ?? data?.deactivation_request ?? null;
+                      if (activeDeact?.status === "pending") {
+                        const targetDate = activeDeact.scheduled_deletion_at
+                          ? new Date(activeDeact.scheduled_deletion_at).toLocaleDateString("en-IN", {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                            })
+                          : "7 days";
+                        return (
+                          <div
+                            style={{
+                              padding: "14px 16px",
+                              borderRadius: "10px",
+                              background: "rgba(255, 87, 34, 0.1)",
+                              border: "1px solid rgba(255, 87, 34, 0.35)",
+                              marginTop: "8px",
+                            }}
+                          >
+                            <p
+                              className="cd-danger-text"
+                              style={{ color: "#ffb74d", fontWeight: 600, marginBottom: "8px" }}
+                            >
+                              Deactivation request sent for admin approval. Your account will be
+                              deleted within 7 days (by {targetDate}
+                              {typeof activeDeact.days_remaining === "number"
+                                ? `, ${activeDeact.days_remaining} day(s) remaining`
+                                : ""}
+                              ) if not reviewed.
+                            </p>
+                            <button
+                              type="button"
+                              className="cd-btn-secondary"
+                              disabled={cancellingDeactivation}
+                              onClick={handleCancelDeactivation}
+                            >
+                              {cancellingDeactivation
+                                ? "Cancelling..."
+                                : "Cancel Deactivation Request"}
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <>
+                          {activeDeact?.status === "rejected" && (
+                            <p
+                              className="cd-danger-text"
+                              style={{ color: "#9ca3af", marginBottom: "8px" }}
+                            >
+                              Your previous deactivation request was rejected by an administrator.
+                              {activeDeact.admin_notes
+                                ? ` Note: ${activeDeact.admin_notes}`
+                                : ""}
+                            </p>
+                          )}
+                          <p className="cd-danger-text">
+                            Submitting a deactivation request notifies an administrator for approval.
+                            Your account will be deleted within 7 days if approved or unreviewed.
+                          </p>
+                          <button
+                            type="button"
+                            className="cd-btn-danger"
+                            onClick={() => setShowDeactivateModal(true)}
+                          >
+                            Deactivate Account
+                          </button>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -3052,8 +3128,8 @@ function CustomerDashboard({
           >
             <h3 className="cd-modal-title">Deactivate Customer Account</h3>
             <p className="cd-modal-desc">
-              This action will disable your profile and bookings. Please enter
-              your account password to confirm.
+              This will send a deactivation request to an administrator for approval. Your
+              account will be deleted within 7 days. Please enter your current password to confirm.
             </p>
 
             {deactivateError && (
@@ -3062,7 +3138,7 @@ function CustomerDashboard({
 
             <div className="cd-form-group">
               <label className="cd-form-label" htmlFor="deactivate_pwd">
-                Password Confirmation *
+                Current Password *
               </label>
               <input
                 id="deactivate_pwd"
@@ -3071,6 +3147,20 @@ function CustomerDashboard({
                 placeholder="Enter your current password"
                 value={deactivatePassword}
                 onChange={(e) => setDeactivatePassword(e.target.value)}
+              />
+            </div>
+
+            <div className="cd-form-group">
+              <label className="cd-form-label" htmlFor="deactivate_reason">
+                Reason (Optional)
+              </label>
+              <textarea
+                id="deactivate_reason"
+                className="cd-form-input"
+                rows={2}
+                placeholder="Why are you leaving TalentHire?"
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
               />
             </div>
 
@@ -3088,7 +3178,7 @@ function CustomerDashboard({
                 disabled={deactivating || !deactivatePassword}
                 onClick={handleDeactivateAccount}
               >
-                {deactivating ? "Deactivating..." : "Confirm Deactivation"}
+                {deactivating ? "Sending Request..." : "Submit Deactivation Request"}
               </button>
             </div>
           </div>

@@ -72,6 +72,7 @@ from .models import (
     ChatSession,
     ChatMessage,
     ChatbotErrorLog,
+    AccountDeactivationRequest,
 )
 from .services.chatbot_service import (
     ChatbotConfigurationError,
@@ -359,6 +360,13 @@ def login_view(request):
         return JsonResponse(
             {"error": "Invalid username/email or password."},
             status=400,
+        )
+
+    from .services.deactivation_service import process_due_deactivations
+    if process_due_deactivations(user=user) > 0 or not User.objects.filter(id=user.id, is_active=True).exists():
+        return JsonResponse(
+            {"error": "This account has been deactivated or deleted."},
+            status=403,
         )
 
     if not user.is_active:
@@ -2934,6 +2942,17 @@ def customer_dashboard_view(request):
         )
 
     user = request.user
+    from .services.deactivation_service import (
+        process_due_deactivations,
+        serialize_deactivation_request,
+    )
+    if process_due_deactivations(user=user) > 0 or not User.objects.filter(id=user.id, is_active=True).exists():
+        logout(request)
+        return JsonResponse(
+            {"error": "Your account has been deleted after the 7-day deactivation window."},
+            status=401,
+        )
+
     customer_profile, _ = CustomerProfile.objects.get_or_create(user=user)
 
     # Reconcile and expire any unverified reservations past the 24-hour deadline
@@ -3244,6 +3263,15 @@ def customer_dashboard_view(request):
                 else "",
                 "has_usable_password": user.has_usable_password(),
             },
+            "deactivation_request": (
+                serialize_deactivation_request(latest_deact)
+                if (
+                    latest_deact := AccountDeactivationRequest.objects.filter(user=user)
+                    .order_by("-requested_at", "-id")
+                    .first()
+                )
+                else None
+            ),
         }
     )
 
@@ -3256,6 +3284,17 @@ def customer_update_profile_view(request):
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     user = request.user
+    from .services.deactivation_service import (
+        process_due_deactivations,
+        serialize_deactivation_request,
+    )
+    if process_due_deactivations(user=user) > 0 or not User.objects.filter(id=user.id, is_active=True).exists():
+        logout(request)
+        return JsonResponse(
+            {"error": "Your account has been deleted after the 7-day deactivation window."},
+            status=401,
+        )
+
     customer_profile, _ = CustomerProfile.objects.get_or_create(user=user)
 
     if request.content_type and "multipart/form-data" in request.content_type:
@@ -3357,7 +3396,7 @@ def customer_change_password_view(request):
 @csrf_protect
 @require_POST
 def customer_deactivate_account_view(request):
-    """Deactivate customer account and terminate session."""
+    """Submit a customer account deactivation request for admin approval (7-day auto-delete)."""
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Authentication required."}, status=401)
 
@@ -3368,12 +3407,14 @@ def customer_deactivate_account_view(request):
 
     confirm = data.get("confirm", False)
     password = data.get("password", "")
+    reason = str(data.get("reason") or "").strip()[:500]
 
     user = request.user
-    if user.has_usable_password() and password:
-        if not user.check_password(password):
+    if user.has_usable_password():
+        if not password or not user.check_password(password):
             return JsonResponse(
-                {"error": "Incorrect password. Cannot deactivate account."}, status=400
+                {"error": "Incorrect password. Cannot submit deactivation request."},
+                status=400,
             )
 
     if not confirm:
@@ -3381,12 +3422,88 @@ def customer_deactivate_account_view(request):
             {"error": "Please confirm account deactivation."}, status=400
         )
 
-    user.is_active = False
-    user.save(update_fields=["is_active"])
-    logout(request)
+    from .services.deactivation_service import serialize_deactivation_request
+
+    existing_pending = (
+        AccountDeactivationRequest.objects.filter(
+            user=user,
+            status=AccountDeactivationRequest.Status.PENDING,
+        )
+        .order_by("-requested_at", "-id")
+        .first()
+    )
+    if existing_pending:
+        return JsonResponse(
+            {
+                "message": "A deactivation request is already pending admin approval. Your account will be deleted within 7 days unless reviewed.",
+                "deactivation_request": serialize_deactivation_request(existing_pending),
+            }
+        )
+
+    role_label = (
+        "artist"
+        if hasattr(user, "artist_profile") and user.artist_profile is not None
+        else "customer"
+    )
+    req_obj = AccountDeactivationRequest.objects.create(
+        user=user,
+        username_snapshot=user.username or "",
+        user_email_snapshot=user.email or "",
+        user_role_snapshot=role_label,
+        reason=reason,
+        scheduled_deletion_at=timezone.now() + datetime.timedelta(days=7),
+    )
+
+    admin_users = User.objects.filter(is_staff=True, is_active=True)
+    for admin_user in admin_users:
+        Notification.objects.create(
+            user=admin_user,
+            title="Account Deactivation Request",
+            message=(
+                f"{user.username} ({user.email}) requested account deactivation. "
+                f"Review in Deactivation Requests; account will auto-delete within 7 days if not reviewed."
+            ),
+            notification_type="system",
+        )
 
     return JsonResponse(
-        {"message": "Account has been deactivated. You have been logged out."}
+        {
+            "message": "Deactivation request sent for admin approval. Your account will be deleted within 7 days.",
+            "deactivation_request": serialize_deactivation_request(req_obj),
+        }
+    )
+
+
+@csrf_protect
+@require_POST
+def customer_cancel_deactivation_view(request):
+    """Cancel a pending account deactivation request before admin approval or 7-day auto-delete."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+
+    pending_req = (
+        AccountDeactivationRequest.objects.filter(
+            user=request.user,
+            status=AccountDeactivationRequest.Status.PENDING,
+        )
+        .order_by("-requested_at", "-id")
+        .first()
+    )
+    if not pending_req:
+        return JsonResponse(
+            {"error": "No pending deactivation request found."}, status=404
+        )
+
+    pending_req.status = AccountDeactivationRequest.Status.CANCELLED
+    pending_req.completed_at = timezone.now()
+    pending_req.save(update_fields=["status", "completed_at"])
+
+    from .services.deactivation_service import serialize_deactivation_request
+    return JsonResponse(
+        {
+            "message": "Your account deactivation request has been cancelled.",
+            "deactivation_request": serialize_deactivation_request(pending_req),
+        }
     )
 
 

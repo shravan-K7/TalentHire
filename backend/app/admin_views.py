@@ -210,12 +210,20 @@ def admin_overview_view(request):
         ]
     ).count()
 
+    from .models import AccountDeactivationRequest
+    from .services.deactivation_service import process_due_deactivations
+    process_due_deactivations()
+    pending_deactivation_requests = AccountDeactivationRequest.objects.filter(
+        status=AccountDeactivationRequest.Status.PENDING
+    ).count()
+
     pending_actions = {
         "artist_verifications": pending_verifications,
         "refund_requests": pending_refunds_count,
         "open_complaints": open_complaints_count,
         "open_support_tickets": open_support_tickets,
         "flagged_reviews": flagged_reviews_count,
+        "deactivation_requests": pending_deactivation_requests,
     }
 
     # 7. Recent registrations (last 4-5)
@@ -2445,5 +2453,138 @@ def admin_contact_message_update_view(request, msg_id):
             },
         }
     )
+
+
+# ==============================================================================
+# ACCOUNT DEACTIVATION REQUESTS MANAGEMENT
+# ==============================================================================
+
+
+@require_GET
+@admin_required
+def admin_deactivation_requests_list_view(request):
+    """List account deactivation requests and auto-process any overdue 7-day requests."""
+    from .models import AccountDeactivationRequest
+    from .services.deactivation_service import (
+        process_due_deactivations,
+        serialize_deactivation_request,
+    )
+
+    process_due_deactivations()
+
+    status_filter = str(request.GET.get("status") or "").strip()
+    search = str(request.GET.get("search") or "").strip()
+
+    qs = AccountDeactivationRequest.objects.select_related("user", "reviewed_by").all()
+    if status_filter and status_filter != "all":
+        qs = qs.filter(status=status_filter)
+    if search:
+        qs = qs.filter(
+            Q(username_snapshot__icontains=search)
+            | Q(user_email_snapshot__icontains=search)
+            | Q(reason__icontains=search)
+        )
+
+    items = []
+    for req_obj in qs[:100]:
+        row = serialize_deactivation_request(req_obj)
+        active_bookings = 0
+        if req_obj.user_id:
+            active_bookings = Booking.objects.filter(
+                customer_id=req_obj.user_id,
+                status__in=[
+                    Booking.Status.PENDING,
+                    Booking.Status.ACCEPTED,
+                    Booking.Status.CONFIRMED,
+                ],
+            ).count()
+        row["active_bookings_count"] = active_bookings
+        items.append(row)
+
+    all_qs = AccountDeactivationRequest.objects
+    counts = {
+        "total": all_qs.count(),
+        "pending": all_qs.filter(status=AccountDeactivationRequest.Status.PENDING).count(),
+        "approved": all_qs.filter(status=AccountDeactivationRequest.Status.APPROVED).count(),
+        "rejected": all_qs.filter(status=AccountDeactivationRequest.Status.REJECTED).count(),
+        "cancelled": all_qs.filter(status=AccountDeactivationRequest.Status.CANCELLED).count(),
+        "auto_deleted": all_qs.filter(status=AccountDeactivationRequest.Status.AUTO_DELETED).count(),
+    }
+
+    return JsonResponse({"requests": items, "counts": counts})
+
+
+@require_POST
+@csrf_protect
+@admin_required
+def admin_deactivation_request_respond_view(request, req_id):
+    """Approve or reject a pending account deactivation request."""
+    from .models import AccountDeactivationRequest
+    from .services.deactivation_service import (
+        execute_account_deactivation,
+        serialize_deactivation_request,
+    )
+
+    req_obj = AccountDeactivationRequest.objects.filter(id=req_id).select_related("user").first()
+    if not req_obj:
+        return JsonResponse({"error": "Deactivation request not found."}, status=404)
+
+    if req_obj.status != AccountDeactivationRequest.Status.PENDING:
+        return JsonResponse(
+            {"error": f"Request is already {req_obj.get_status_display()}."},
+            status=400,
+        )
+
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        data = {}
+
+    action = str(data.get("action") or "").strip().lower()
+    admin_notes = str(data.get("admin_notes") or "").strip()[:500]
+
+    if action == "approve":
+        execute_account_deactivation(
+            req_obj,
+            final_status=AccountDeactivationRequest.Status.APPROVED,
+            reviewed_by=request.user,
+            admin_notes=admin_notes,
+        )
+        return JsonResponse(
+            {
+                "success": True,
+                "message": "Deactivation approved and account removed/disabled.",
+                "request": serialize_deactivation_request(req_obj),
+            }
+        )
+    elif action == "reject":
+        now = timezone.now()
+        req_obj.status = AccountDeactivationRequest.Status.REJECTED
+        req_obj.reviewed_by = request.user
+        req_obj.reviewed_at = now
+        req_obj.completed_at = now
+        req_obj.admin_notes = admin_notes
+        req_obj.save()
+
+        if req_obj.user:
+            Notification.objects.create(
+                user=req_obj.user,
+                title="Deactivation Request Rejected",
+                message=(
+                    "An administrator rejected your account deactivation request. Your account remains active."
+                    + (f" Note: {admin_notes}" if admin_notes else "")
+                ),
+                notification_type="system",
+            )
+
+        return JsonResponse(
+            {
+                "success": True,
+                "message": "Deactivation request rejected. Account remains active.",
+                "request": serialize_deactivation_request(req_obj),
+            }
+        )
+
+    return JsonResponse({"error": "Invalid action. Expected 'approve' or 'reject'."}, status=400)
 
 

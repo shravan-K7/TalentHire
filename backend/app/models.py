@@ -1839,6 +1839,63 @@ class ContactMessage(models.Model):
         return f"{self.reference_number} - {self.full_name} ({self.get_status_display()})"
 
 
+class AccountDeactivationRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending Approval"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+        AUTO_DELETED = "auto_deleted", "Auto-Deleted"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="deactivation_requests",
+    )
+    username_snapshot = models.CharField(max_length=150, blank=True, default="")
+    user_email_snapshot = models.EmailField(blank=True, default="")
+    user_role_snapshot = models.CharField(max_length=30, blank=True, default="customer")
+    reason = models.TextField(blank=True, default="")
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    requested_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    scheduled_deletion_at = models.DateTimeField(db_index=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_deactivation_requests",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    admin_notes = models.TextField(blank=True, default="")
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-requested_at", "-id"]
+
+    def save(self, *args, **kwargs):
+        if not self.scheduled_deletion_at:
+            from datetime import timedelta
+            self.scheduled_deletion_at = timezone.now() + timedelta(days=7)
+        if self.user:
+            if not self.username_snapshot:
+                self.username_snapshot = self.user.username or ""
+            if not self.user_email_snapshot:
+                self.user_email_snapshot = self.user.email or ""
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        label = self.username_snapshot or f"User #{self.user_id}"
+        return f"DeactivationRequest #{self.id} - {label} ({self.get_status_display()})"
+
+
 
 
 

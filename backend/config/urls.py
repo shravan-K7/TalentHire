@@ -25,6 +25,7 @@ urlpatterns = [
     path("api/customer/profile/", views.customer_update_profile_view, name="api_customer_update_profile"),
     path("api/customer/change-password/", views.customer_change_password_view, name="api_customer_change_password"),
     path("api/customer/deactivate/", views.customer_deactivate_account_view, name="api_customer_deactivate_account"),
+    path("api/customer/deactivate/cancel/", views.customer_cancel_deactivation_view, name="api_customer_cancel_deactivation"),
     path("api/customer/favorites/<int:artist_id>/toggle/", views.customer_toggle_favorite_view, name="api_customer_toggle_favorite"),
     path("api/customer/bookings/<int:booking_id>/cancel-preview/", views.customer_cancel_preview_view, name="api_customer_cancel_preview"),
     path("api/bookings/<int:booking_id>/cancel-preview/", views.customer_cancel_preview_view, name="api_booking_cancel_preview"),

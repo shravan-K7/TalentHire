@@ -74,4 +74,8 @@ urlpatterns = [
     # System Settings & Audit Logs
     path("settings/", admin_views.admin_settings_view, name="admin_settings"),
     path("activity-logs/", admin_views.admin_activity_logs_view, name="admin_activity_logs"),
+
+    # Account Deactivation Requests
+    path("deactivation-requests/", admin_views.admin_deactivation_requests_list_view, name="admin_deactivation_requests_list"),
+    path("deactivation-requests/<int:req_id>/respond/", admin_views.admin_deactivation_request_respond_view, name="admin_deactivation_request_respond"),
 ]

@@ -20,6 +20,7 @@ import {
   Globe,
   Headset,
   Mail,
+  UserX,
   ExternalLink,
 } from "lucide-react";
 
@@ -27,6 +28,7 @@ export default function AdminSidebar({
   currentSection,
   onSelectSection,
   pendingVerificationsCount = 0,
+  pendingDeactivationsCount = 0,
   openComplaintsCount = 0,
   openSupportTicketsCount = 0,
   navigate,
@@ -50,6 +52,12 @@ export default function AdminSidebar({
           badge: pendingVerificationsCount > 0 ? pendingVerificationsCount : null,
         },
         { id: "customers", label: "Customers", icon: Users },
+        {
+          id: "deactivation-requests",
+          label: "Deactivation Requests",
+          icon: UserX,
+          badge: pendingDeactivationsCount > 0 ? pendingDeactivationsCount : null,
+        },
       ],
     },
     {

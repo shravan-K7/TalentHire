@@ -427,3 +427,28 @@ export async function updateAdminContactMessage(msgId, payload) {
   return handleResponse(response);
 }
 
+// 13. Account Deactivation Requests
+export async function fetchAdminDeactivationRequests({ status = 'all', search = '' } = {}) {
+  const params = new URLSearchParams();
+  if (status && status !== 'all') params.set('status', status);
+  if (search) params.set('search', search);
+  const response = await fetch(`${BASE_URL}/deactivation-requests/?${params.toString()}`, {
+    credentials: 'include',
+  });
+  return handleResponse(response);
+}
+
+export async function respondAdminDeactivationRequest(reqId, { action, admin_notes = '' }) {
+  const csrfToken = await getCsrfToken();
+  const response = await fetch(`${BASE_URL}/deactivation-requests/${reqId}/respond/`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': csrfToken,
+    },
+    body: JSON.stringify({ action, admin_notes }),
+  });
+  return handleResponse(response);
+}
+

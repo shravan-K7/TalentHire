@@ -297,7 +297,7 @@ export async function changeCustomerPassword({ current_password, new_password, c
   return data
 }
 
-export async function deactivateCustomerAccount({ password, confirm = true }) {
+export async function deactivateCustomerAccount({ password, reason = '', confirm = true }) {
   const token = await getCsrfToken()
 
   const response = await fetch('/api/customer/deactivate/', {
@@ -307,13 +307,35 @@ export async function deactivateCustomerAccount({ password, confirm = true }) {
       'Content-Type': 'application/json',
       'X-CSRFToken': token,
     },
-    body: JSON.stringify({ password, confirm }),
+    body: JSON.stringify({ password, reason, confirm }),
   })
 
   const data = await readResponse(response)
 
   if (!response.ok) {
-    throw new Error(data.error || 'Failed to deactivate account.')
+    throw new Error(data.error || 'Failed to submit deactivation request.')
+  }
+
+  return data
+}
+
+export async function cancelCustomerDeactivation() {
+  const token = await getCsrfToken()
+
+  const response = await fetch('/api/customer/deactivate/cancel/', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': token,
+    },
+    body: JSON.stringify({}),
+  })
+
+  const data = await readResponse(response)
+
+  if (!response.ok) {
+    throw new Error(data.error || 'Failed to cancel deactivation request.')
   }
 
   return data

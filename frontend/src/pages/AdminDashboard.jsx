@@ -11,6 +11,7 @@ import AdminTeamsView from "../components/admin/AdminTeamsView";
 import AdminComplaintsView from "../components/admin/AdminComplaintsView";
 import AdminSupportView from "../components/admin/AdminSupportView";
 import AdminContactMessagesView from "../components/admin/AdminContactMessagesView";
+import AdminDeactivationRequestsView from "../components/admin/AdminDeactivationRequestsView";
 import AdminReviewsView from "../components/admin/AdminReviewsView";
 import AdminNotificationsView from "../components/admin/AdminNotificationsView";
 import AdminChatbotView from "../components/admin/AdminChatbotView";
@@ -26,6 +27,7 @@ const VALID_ADMIN_SECTIONS = new Set([
   "artists",
   "artist-verifications",
   "customers",
+  "deactivation-requests",
   "bookings",
   "upcoming-events",
   "cancellations",
@@ -164,6 +166,7 @@ export default function AdminDashboard({ user, onLogout, navigate }) {
   }
 
   const pendingVerificationsCount = overviewData?.pending_actions?.artist_verifications || 0;
+  const pendingDeactivationsCount = overviewData?.pending_actions?.deactivation_requests || 0;
   const openComplaintsCount = overviewData?.pending_actions?.open_complaints || 0;
   const openSupportTicketsCount = overviewData?.pending_actions?.open_support_tickets || 0;
 
@@ -174,6 +177,7 @@ export default function AdminDashboard({ user, onLogout, navigate }) {
         currentSection={currentSection}
         onSelectSection={selectSection}
         pendingVerificationsCount={pendingVerificationsCount}
+        pendingDeactivationsCount={pendingDeactivationsCount}
         openComplaintsCount={openComplaintsCount}
         openSupportTicketsCount={openSupportTicketsCount}
         onLogout={onLogout}
@@ -267,6 +271,10 @@ export default function AdminDashboard({ user, onLogout, navigate }) {
 
           {currentSection === "contact-messages" && (
             <AdminContactMessagesView />
+          )}
+
+          {currentSection === "deactivation-requests" && (
+            <AdminDeactivationRequestsView onCountChange={refreshDashboardData} />
           )}
 
           {currentSection === "reviews" && (
