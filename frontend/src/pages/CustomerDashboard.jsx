@@ -2441,16 +2441,16 @@ function CustomerDashboard({
             <div className="cd-view-container cd-favorites-view">
               <div className="cd-favorites-header">
                 <div>
-                  <h2 className="cd-view-title" style={{ marginBottom: 4 }}>
+                  {/* <h2 className="cd-view-title" style={{ marginBottom: 4 }}>
                     Favourite Artists
-                  </h2>
+                  </h2> */}
                   <p className="cd-favorites-subtitle">
                     {favorites.length > 0
                       ? `You have ${favorites.length} saved performer${favorites.length === 1 ? "" : "s"} ready to book.`
                       : "Save performers you love to compare and book them anytime."}
                   </p>
                 </div>
-                <button
+                {/* <button
                   type="button"
                   className="cd-btn-outline small"
                   onClick={() =>
@@ -2460,7 +2460,7 @@ function CustomerDashboard({
                   }
                 >
                   Explore Artists
-                </button>
+                </button> */}
               </div>
               {favorites.length === 0 ? (
                 <div className="cd-empty-card">
