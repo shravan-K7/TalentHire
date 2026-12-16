@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { Heart } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
+import FavoriteHeartButton from '../components/common/FavoriteHeartButton';
 import useScrollReveal from '../hooks/useScrollReveal';
 import { fetchArtistDetail, toggleFavoriteArtist } from '../services/authService';
 import '../css/Artists.css';
@@ -276,12 +278,18 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
     setShortlistMsg('');
     try {
       const res = await toggleFavoriteArtist(artist.id);
-      setIsShortlisted(res.is_favorite);
-      setShortlistMsg(res.message || (res.is_favorite ? 'Saved to shortlist!' : 'Removed from shortlist.'));
-      setTimeout(() => setShortlistMsg(''), 3000);
+      const nextFav = Boolean(res.is_favorite ?? res.is_favorited);
+      setIsShortlisted(nextFav);
+      setShortlistMsg(
+        res.message ||
+          (nextFav
+            ? 'Saved to your favourites!'
+            : 'Removed from your favourites.')
+      );
+      setTimeout(() => setShortlistMsg(''), 3500);
     } catch (err) {
-      setShortlistMsg(err.message || 'Could not update shortlist.');
-      setTimeout(() => setShortlistMsg(''), 3000);
+      setShortlistMsg(err.message || 'Could not update favourites.');
+      setTimeout(() => setShortlistMsg(''), 3500);
     } finally {
       setShortlistLoading(false);
     }
@@ -378,8 +386,37 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
         )}
 
         {shortlistMsg && (
-          <div className="auth-alert-status" role="status" style={{ marginBottom: 20 }}>
-            {shortlistMsg}
+          <div
+            className="auth-alert-status"
+            role="status"
+            style={{
+              marginBottom: 20,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>{shortlistMsg}</span>
+            {isShortlisted &&
+              user &&
+              !isOwner &&
+              !isArtistAccount &&
+              user.role !== 'admin' &&
+              !user.is_staff && (
+                <button
+                  type="button"
+                  className="fav-toast-link"
+                  onClick={() => {
+                    const target = '/customer-dashboard?tab=favorites';
+                    if (navigate) navigate(target);
+                    else window.location.assign(target);
+                  }}
+                >
+                  View Favourites →
+                </button>
+              )}
           </div>
         )}
 
@@ -542,6 +579,21 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                       <span>Verified Performer</span>
                     </span>
                   )}
+                  <FavoriteHeartButton
+                    artistId={artist.id}
+                    artistName={artist.stage_name}
+                    isFavorited={isShortlisted}
+                    user={user}
+                    navigate={navigate}
+                    variant="inline"
+                    showLabel={true}
+                    className="artist-header-fav-btn"
+                    onToggle={(_id, nextFav) => setIsShortlisted(nextFav)}
+                    onFeedback={(msg) => {
+                      setShortlistMsg(msg);
+                      setTimeout(() => setShortlistMsg(''), 3500);
+                    }}
+                  />
                 </div>
 
                 {/* Artist Stage Name */}
@@ -949,27 +1001,31 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    className={`booking-btn-shortlist ${isShortlisted ? 'is-shortlisted' : ''}`}
-                    onClick={handleToggleShortlist}
-                    disabled={shortlistLoading}
-                    title={isShortlisted ? 'Saved in your shortlist' : 'Save this artist to your shortlist'}
-                  >
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill={isShortlisted ? '#FF5722' : 'none'}
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                  {!isOwner && (
+                    <button
+                      type="button"
+                      className={`booking-btn-shortlist ${isShortlisted ? 'is-shortlisted' : ''}`}
+                      onClick={handleToggleShortlist}
+                      disabled={shortlistLoading}
+                      aria-pressed={isShortlisted}
+                      title={
+                        isShortlisted
+                          ? 'Saved in your favourites — click to remove'
+                          : 'Save this artist to your favourites'
+                      }
                     >
-                      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-                    </svg>
-                    <span>{isShortlisted ? 'Saved to Shortlist' : 'Save to Shortlist'}</span>
-                  </button>
+                      <Heart
+                        size={17}
+                        fill={isShortlisted ? '#FF5722' : 'none'}
+                        stroke={isShortlisted ? '#FF5722' : 'currentColor'}
+                        strokeWidth={2.2}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {isShortlisted ? 'Saved to Favourites' : 'Save to Favourites'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </aside>
             </div>

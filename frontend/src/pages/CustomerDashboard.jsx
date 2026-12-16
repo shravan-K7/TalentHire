@@ -3,6 +3,9 @@ import {
   MapPin,
   Loader2,
   Users,
+  Heart,
+  Star,
+  BadgeCheck,
 } from "lucide-react";
 import Navbar from "../components/common/Navbar";
 import Footer from "../components/common/Footer";
@@ -932,8 +935,25 @@ function CustomerDashboard({
 
   // Handle Favorite Toggle
   async function handleToggleFavorite(artistId) {
+    if (!artistId) return;
     try {
       const res = await toggleFavoriteArtist(artistId);
+      const isFav = Boolean(res.is_favorite ?? res.is_favorited);
+      if (!isFav) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const nextFavs = (prev.favorites || []).filter(
+            (item) => (item.artist_id || item.id) !== artistId
+          );
+          return {
+            ...prev,
+            favorites: nextFavs,
+            stats: prev.stats
+              ? { ...prev.stats, favorite_artists_count: nextFavs.length }
+              : prev.stats,
+          };
+        });
+      }
       showToast(res.message || "Favourites updated.");
       refreshDashboard();
     } catch (err) {
@@ -1370,20 +1390,11 @@ function CustomerDashboard({
               className={`cd-sidebar-item ${activeTab === "favorites" ? "active" : ""}`}
               onClick={() => switchTab("favorites")}
             >
-              <svg
-                className="cd-sidebar-icon"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-              </svg>
+              <Heart className="cd-sidebar-icon" size={18} strokeWidth={2} />
               <span>Favourites</span>
+              {favorites.length > 0 && (
+                <span className="cd-sidebar-badge">{favorites.length}</span>
+              )}
             </button>
 
             {/* 5. Notifications */}
@@ -1766,6 +1777,121 @@ function CustomerDashboard({
                   <div className="cd-stat-num payments">{payments.length}</div>
                   <div className="cd-stat-lbl">Payments</div>
                 </div>
+                <div
+                  className="cd-stat-box"
+                  onClick={() => switchTab("favorites")}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <div className="cd-stat-num favorites">{favorites.length}</div>
+                  <div className="cd-stat-lbl">Favourites</div>
+                </div>
+              </div>
+
+              {/* Saved Favourite Artists Quick Preview */}
+              <div className="cd-overview-favorites-section">
+                <div className="cd-overview-section-header">
+                  <div>
+                    <h3 className="cd-overview-section-title">
+                      Favourite Artists
+                    </h3>
+                    <p className="cd-overview-section-sub">
+                      Performers you&apos;ve saved with the heart icon for quick booking.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="cd-btn-outline small"
+                    onClick={() => switchTab("favorites")}
+                  >
+                    {favorites.length > 0
+                      ? `View All (${favorites.length})`
+                      : "Open Favourites"}
+                  </button>
+                </div>
+
+                {favorites.length === 0 ? (
+                  <div className="cd-overview-fav-empty">
+                    <Heart size={20} className="cd-overview-fav-empty-icon" />
+                    <span>
+                      No favourite artists saved yet. Tap the heart icon on any artist card to save them here.
+                    </span>
+                    <button
+                      type="button"
+                      className="cd-btn-primary small"
+                      onClick={() =>
+                        navigate
+                          ? navigate("/artists")
+                          : (window.location.href = "/artists")
+                      }
+                    >
+                      Explore Artists
+                    </button>
+                  </div>
+                ) : (
+                  <div className="cd-favorites-grid cd-favorites-grid--compact">
+                    {favorites.slice(0, 4).map((fav) => {
+                      const favArtistId = fav.artist_id || fav.id;
+                      const favImage = fav.featured_image || fav.profile_image;
+                      return (
+                        <div key={favArtistId} className="cd-favorite-artist-card">
+                          <div
+                            className="cd-fav-img-wrap"
+                            onClick={() =>
+                              navigate
+                                ? navigate(`/artists/${favArtistId}`)
+                                : (window.location.href = `/artists/${favArtistId}`)
+                            }
+                            role="button"
+                            tabIndex={0}
+                          >
+                            {favImage ? (
+                              <img src={favImage} alt={fav.stage_name} />
+                            ) : (
+                              <div className="cd-fav-placeholder">
+                                {(fav.stage_name || "A")[0]}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              className="cd-fav-heart-toggle is-favorited"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleFavorite(favArtistId);
+                              }}
+                              title="Remove from favourites"
+                              aria-label={`Remove ${fav.stage_name} from favourites`}
+                            >
+                              <Heart size={15} fill="#FF5722" stroke="#FF5722" />
+                            </button>
+                          </div>
+                          <div className="cd-fav-body">
+                            <h4 className="cd-fav-name">{fav.stage_name}</h4>
+                            <span className="cd-fav-category">
+                              {fav.category_name}
+                            </span>
+                            <span className="cd-fav-price">
+                              From ₹{Number(fav.starting_price || 0).toLocaleString("en-IN")}
+                            </span>
+                            <div className="cd-fav-actions">
+                              <button
+                                type="button"
+                                className="cd-btn-primary small"
+                                onClick={() =>
+                                  navigate
+                                    ? navigate(`/artists/${favArtistId}`)
+                                    : (window.location.href = `/artists/${favArtistId}`)
+                                }
+                              >
+                                View & Book
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Ready to Perform? Register as Artist Banner */}
@@ -2313,13 +2439,35 @@ function CustomerDashboard({
               ======================================================================= */}
           {activeTab === "favorites" && (
             <div className="cd-view-container cd-favorites-view">
-              <h2 className="cd-view-title">Favourite Artists</h2>
+              <div className="cd-favorites-header">
+                <div>
+                  <h2 className="cd-view-title" style={{ marginBottom: 4 }}>
+                    Favourite Artists
+                  </h2>
+                  <p className="cd-favorites-subtitle">
+                    {favorites.length > 0
+                      ? `You have ${favorites.length} saved performer${favorites.length === 1 ? "" : "s"} ready to book.`
+                      : "Save performers you love to compare and book them anytime."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cd-btn-outline small"
+                  onClick={() =>
+                    navigate
+                      ? navigate("/artists")
+                      : (window.location.href = "/artists")
+                  }
+                >
+                  Explore Artists
+                </button>
+              </div>
               {favorites.length === 0 ? (
                 <div className="cd-empty-card">
                   <h3>No Favourite Artists Yet</h3>
                   <p>
-                    Save artists to your favourites while exploring talent to
-                    book them quickly anytime.
+                    Tap the heart icon on any artist profile or listing card to
+                    save them to your favourites dashboard.
                   </p>
                   <button
                     type="button"
@@ -2335,48 +2483,98 @@ function CustomerDashboard({
                 </div>
               ) : (
                 <div className="cd-favorites-grid">
-                  {favorites.map((fav) => (
-                    <div key={fav.id} className="cd-favorite-artist-card">
-                      <div className="cd-fav-img-wrap">
-                        {fav.profile_image ? (
-                          <img src={fav.profile_image} alt={fav.stage_name} />
-                        ) : (
-                          <div className="cd-fav-placeholder">
-                            {(fav.stage_name || "A")[0]}
-                          </div>
-                        )}
-                      </div>
-                      <div className="cd-fav-body">
-                        <h4 className="cd-fav-name">{fav.stage_name}</h4>
-                        <span className="cd-fav-category">
-                          {fav.category_name}
-                        </span>
-                        <span className="cd-fav-price">
-                          From ₹{fav.starting_price}
-                        </span>
-                        <div className="cd-fav-actions">
+                  {favorites.map((fav) => {
+                    const favArtistId = fav.artist_id || fav.id;
+                    const favImage = fav.featured_image || fav.profile_image;
+                    return (
+                      <div key={favArtistId} className="cd-favorite-artist-card">
+                        <div
+                          className="cd-fav-img-wrap"
+                          onClick={() =>
+                            navigate
+                              ? navigate(`/artists/${favArtistId}`)
+                              : (window.location.href = `/artists/${favArtistId}`)
+                          }
+                          role="button"
+                          tabIndex={0}
+                        >
+                          {favImage ? (
+                            <img src={favImage} alt={fav.stage_name} />
+                          ) : (
+                            <div className="cd-fav-placeholder">
+                              {(fav.stage_name || "A")[0]}
+                            </div>
+                          )}
                           <button
                             type="button"
-                            className="cd-btn-primary small"
-                            onClick={() =>
-                              navigate
-                                ? navigate(`/artists/${fav.artist_id}`)
-                                : (window.location.href = `/artists/${fav.artist_id}`)
-                            }
+                            className="cd-fav-heart-toggle is-favorited"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleFavorite(favArtistId);
+                            }}
+                            title="Remove from favourites"
+                            aria-label={`Remove ${fav.stage_name} from favourites`}
                           >
-                            View & Book
-                          </button>
-                          <button
-                            type="button"
-                            className="cd-btn-outline small danger"
-                            onClick={() => handleToggleFavorite(fav.artist_id)}
-                          >
-                            Remove
+                            <Heart size={16} fill="#FF5722" stroke="#FF5722" />
                           </button>
                         </div>
+                        <div className="cd-fav-body">
+                          <div className="cd-fav-title-row">
+                            <h4 className="cd-fav-name">{fav.stage_name}</h4>
+                            {fav.is_verified && (
+                              <BadgeCheck
+                                size={16}
+                                className="cd-fav-verified-icon"
+                                title="Verified Performer"
+                              />
+                            )}
+                          </div>
+                          <span className="cd-fav-category">
+                            {fav.category_name}
+                          </span>
+                          {(fav.location || fav.avg_rating) && (
+                            <div className="cd-fav-meta-row">
+                              {fav.location && (
+                                <span className="cd-fav-location">
+                                  <MapPin size={13} aria-hidden="true" />
+                                  <span>{fav.location}</span>
+                                </span>
+                              )}
+                              {fav.avg_rating && (
+                                <span className="cd-fav-rating">
+                                  <Star size={13} fill="#F59E0B" stroke="#F59E0B" aria-hidden="true" />
+                                  <span>{Number(fav.avg_rating).toFixed(1)}</span>
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <span className="cd-fav-price">
+                            From ₹{Number(fav.starting_price || 0).toLocaleString("en-IN")}
+                          </span>
+                          <div className="cd-fav-actions">
+                            <button
+                              type="button"
+                              className="cd-btn-primary small"
+                              onClick={() =>
+                                navigate
+                                  ? navigate(`/artists/${favArtistId}`)
+                                  : (window.location.href = `/artists/${favArtistId}`)
+                              }
+                            >
+                              View & Book
+                            </button>
+                            <button
+                              type="button"
+                              className="cd-btn-outline small danger"
+                              onClick={() => handleToggleFavorite(favArtistId)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

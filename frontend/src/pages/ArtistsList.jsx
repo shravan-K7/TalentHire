@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
+import FavoriteHeartButton from '../components/common/FavoriteHeartButton';
 import useScrollReveal from '../hooks/useScrollReveal';
 import { fetchArtists, fetchArtistCategoriesSummary, fetchPublicTeams } from '../services/authService';
 import { fetchIndianStates, fetchDistrictsByState } from '../services/locationService';
@@ -57,6 +58,8 @@ function ArtistsList({ user, onLogout, navigate }) {
 
   // Active Video Preview Modal state
   const [previewArtist, setPreviewArtist] = useState(null);
+  const [favToast, setFavToast] = useState(null);
+  const favToastTimerRef = useRef(null);
 
   // Filters State
   const [search, setSearch] = useState(() => {
@@ -510,6 +513,34 @@ function ArtistsList({ user, onLogout, navigate }) {
     setImageErrors((prev) => ({ ...prev, [artistId]: true }));
   }
 
+  function handleFavoriteToggle(artistId, nextFav) {
+    setArtists((prev) =>
+      prev.map((item) =>
+        item.id === artistId ? { ...item, is_favorited: nextFav } : item
+      )
+    );
+  }
+
+  function handleFavoriteFeedback(message, isError = false, isFav = false) {
+    if (favToastTimerRef.current) {
+      clearTimeout(favToastTimerRef.current);
+    }
+    setFavToast({ message, isError, isFav });
+    favToastTimerRef.current = setTimeout(() => {
+      setFavToast(null);
+    }, 3500);
+  }
+
+  const isCustomerAccount = Boolean(
+    user &&
+      !user.is_artist &&
+      !user.artist_profile &&
+      user.role !== 'artist' &&
+      user.role !== 'admin' &&
+      !user.is_staff &&
+      !user.is_superuser
+  );
+
   // Sorted categories according to reference order
   const orderedCategories = useMemo(() => {
     return [...categories].sort((a, b) => {
@@ -926,6 +957,15 @@ function ArtistsList({ user, onLogout, navigate }) {
                           <User size={40} className="card-fallback-icon" />
                         </div>
                       )}
+                      <FavoriteHeartButton
+                        artistId={artist.id}
+                        artistName={artist.stage_name}
+                        isFavorited={Boolean(artist.is_favorited)}
+                        user={user}
+                        navigate={navigate}
+                        onToggle={handleFavoriteToggle}
+                        onFeedback={handleFavoriteFeedback}
+                      />
                     </div>
 
                     <div className="card-content-body">
@@ -1429,6 +1469,29 @@ function ArtistsList({ user, onLogout, navigate }) {
             </div>
           </div>
         </div>
+      )}
+
+      {favToast && (
+        <aside
+          className={`fav-toast-banner ${favToast.isError ? 'is-error' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span>{favToast.message}</span>
+          {!favToast.isError && favToast.isFav && isCustomerAccount && (
+            <button
+              type="button"
+              className="fav-toast-link"
+              onClick={() => {
+                const target = '/customer-dashboard?tab=favorites';
+                if (navigate) navigate(target);
+                else window.location.assign(target);
+              }}
+            >
+              View Favourites →
+            </button>
+          )}
+        </aside>
       )}
 
       <Footer />

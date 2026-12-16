@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
+import FavoriteHeartButton from '../components/common/FavoriteHeartButton';
 import HeroLocationAutocomplete from '../components/common/HeroLocationAutocomplete';
 import useScrollReveal from '../hooks/useScrollReveal';
 import '../css/Home.css';
@@ -10,6 +11,7 @@ import '../css/Home.css';
 const DEFAULT_FEATURED_ARTISTS = [
   {
     id: 1,
+    isFallback: true,
     stage_name: 'Aarav Sharma',
     category_name: 'Singers',
     location: 'Mumbai, Maharashtra',
@@ -19,6 +21,7 @@ const DEFAULT_FEATURED_ARTISTS = [
   },
   {
     id: 2,
+    isFallback: true,
     stage_name: 'DJ Rhythmix',
     category_name: 'DJs',
     location: 'Bengaluru, Karnataka',
@@ -28,6 +31,7 @@ const DEFAULT_FEATURED_ARTISTS = [
   },
   {
     id: 3,
+    isFallback: true,
     stage_name: 'Elena & The Strings',
     category_name: 'Orchestras',
     location: 'New Delhi, Delhi',
@@ -37,6 +41,7 @@ const DEFAULT_FEATURED_ARTISTS = [
   },
   {
     id: 4,
+    isFallback: true,
     stage_name: 'The Acoustic Collective',
     category_name: 'Bands',
     location: 'Goa, India',
@@ -284,6 +289,8 @@ function Home({ user, onLogout, navigate }) {
   const [featuredArtists, setFeaturedArtists] = useState(DEFAULT_FEATURED_ARTISTS);
   const [upcomingPerformances, setUpcomingPerformances] = useState([]);
   const [upcomingLoading, setUpcomingLoading] = useState(true);
+  const [favToast, setFavToast] = useState(null);
+  const favToastTimerRef = useRef(null);
 
   // Check if current user is logged in strictly as a customer (not already registered as performing artist)
   const isCustomerOnly = Boolean(
@@ -305,12 +312,17 @@ function Home({ user, onLogout, navigate }) {
             // Map backend artists, merge with fallback if fewer than 4
             const mapped = data.artists.slice(0, 4).map((a, idx) => ({
               id: a.id,
+              isFallback: false,
+              is_favorited: Boolean(a.is_favorited),
               stage_name: a.stage_name,
               category_name: a.category_name || 'Performer',
               location: a.location || 'India',
               starting_price: Number(a.starting_price || 25000).toLocaleString('en-IN'),
-              rating: '4.9',
-              image: a.profile_image || DEFAULT_FEATURED_ARTISTS[idx % DEFAULT_FEATURED_ARTISTS.length].image,
+              rating: a.avg_rating ? Number(a.avg_rating).toFixed(1) : '4.9',
+              image:
+                a.featured_image ||
+                a.profile_image ||
+                DEFAULT_FEATURED_ARTISTS[idx % DEFAULT_FEATURED_ARTISTS.length].image,
             }));
 
             if (mapped.length < 4) {
@@ -347,7 +359,7 @@ function Home({ user, onLogout, navigate }) {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [user?.id]);
 
   function handleSearchSubmit(e) {
     if (e && e.preventDefault) e.preventDefault();
@@ -394,6 +406,26 @@ function Home({ user, onLogout, navigate }) {
     } else {
       window.location.assign(url);
     }
+  }
+
+  function handleFavoriteToggle(artistId, nextFav) {
+    setFeaturedArtists((prev) =>
+      prev.map((item) =>
+        !item.isFallback && item.id === artistId
+          ? { ...item, is_favorited: nextFav }
+          : item
+      )
+    );
+  }
+
+  function handleFavoriteFeedback(message, isError = false, isFav = false) {
+    if (favToastTimerRef.current) {
+      clearTimeout(favToastTimerRef.current);
+    }
+    setFavToast({ message, isError, isFav });
+    favToastTimerRef.current = setTimeout(() => {
+      setFavToast(null);
+    }, 3500);
   }
 
   return (
@@ -661,6 +693,17 @@ function Home({ user, onLogout, navigate }) {
                       <span>[Artist photo]</span>
                     </div>
                   )}
+                  {!artist.isFallback && (
+                    <FavoriteHeartButton
+                      artistId={artist.id}
+                      artistName={artist.stage_name}
+                      isFavorited={Boolean(artist.is_favorited)}
+                      user={user}
+                      navigate={navigate}
+                      onToggle={handleFavoriteToggle}
+                      onFeedback={handleFavoriteFeedback}
+                    />
+                  )}
                 </div>
 
                 {/* Card Information */}
@@ -866,6 +909,29 @@ function Home({ user, onLogout, navigate }) {
           </section>
         )} */}
       </main>
+
+      {favToast && (
+        <aside
+          className={`fav-toast-banner ${favToast.isError ? 'is-error' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span>{favToast.message}</span>
+          {!favToast.isError && favToast.isFav && isCustomerOnly && (
+            <button
+              type="button"
+              className="fav-toast-link"
+              onClick={() => {
+                const target = '/customer-dashboard?tab=favorites';
+                if (navigate) navigate(target);
+                else window.location.assign(target);
+              }}
+            >
+              View Favourites →
+            </button>
+          )}
+        </aside>
+      )}
 
       {/* 11. Footer (Page 3) */}
       <Footer navigate={navigate} />

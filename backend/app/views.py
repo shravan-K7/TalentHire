@@ -1187,7 +1187,7 @@ def _resolve_artist_featured_image(artist, request=None):
     return featured_image
 
 
-def serialize_artist_summary(artist, request=None, state_district_counts=None):
+def serialize_artist_summary(artist, request=None, state_district_counts=None, is_favorited=False):
     travel_map = {
         "city": "Within my city",
         "state": "Across my state",
@@ -1270,6 +1270,7 @@ def serialize_artist_summary(artist, request=None, state_district_counts=None):
         "avg_rating": avg_rating,
         "review_count": int(review_count or 0),
         "is_verified": artist.is_verified,
+        "is_favorited": bool(is_favorited),
         "rejection_notes": getattr(artist, "rejection_notes", ""),
         **_serialize_artist_location_data(artist, state_district_counts=state_district_counts),
     }
@@ -1659,6 +1660,11 @@ def artists_list_view(request):
     state_district_counts = dict(
         State.objects.annotate(dist_count=models.Count("districts")).values_list("id", "dist_count")
     )
+    favorited_artist_ids = set()
+    if request.user.is_authenticated:
+        favorited_artist_ids = set(
+            FavoriteArtist.objects.filter(customer=request.user).values_list("artist_id", flat=True)
+        )
 
     page_param = request.GET.get("page")
     page_size_param = request.GET.get("page_size")
@@ -1677,7 +1683,12 @@ def artists_list_view(request):
         end = start + page_size
         paged_qs = qs[start:end]
         artists = [
-            serialize_artist_summary(a, request, state_district_counts=state_district_counts)
+            serialize_artist_summary(
+                a,
+                request,
+                state_district_counts=state_district_counts,
+                is_favorited=(a.id in favorited_artist_ids),
+            )
             for a in paged_qs
         ]
         has_more = end < total_count
@@ -1685,7 +1696,12 @@ def artists_list_view(request):
         page = 1
         page_size = total_count
         artists = [
-            serialize_artist_summary(a, request, state_district_counts=state_district_counts)
+            serialize_artist_summary(
+                a,
+                request,
+                state_district_counts=state_district_counts,
+                is_favorited=(a.id in favorited_artist_ids),
+            )
             for a in qs
         ]
         has_more = False
@@ -1894,7 +1910,7 @@ def artist_detail_view(request, artist_id):
             customer=request.user, artist=artist
         ).exists()
 
-    data = serialize_artist_summary(artist)
+    data = serialize_artist_summary(artist, request=request, is_favorited=is_favorited)
     data["phone"] = artist.phone
     data["additional_information"] = artist.additional_information
     data["created_at"] = (
@@ -3199,27 +3215,51 @@ def customer_dashboard_view(request):
 
     # Favorite artists
     favorites_qs = (
-        FavoriteArtist.objects.filter(customer=user)
+        FavoriteArtist.objects.filter(
+            customer=user,
+            artist__is_active=True,
+            artist__user__is_active=True,
+        )
         .select_related("artist", "artist__category")
+        .prefetch_related("artist__portfolio_items", "artist__reviews")
         .order_by("-created_at")
     )
-    favorites_list = [
-        {
-            "id": fav.artist.id,
-            "stage_name": fav.artist.stage_name,
-            "category_name": fav.artist.category.name
-            if fav.artist.category
-            else "Performer",
-            "location": fav.artist.location,
-            "starting_price": str(fav.artist.starting_price),
-            "is_verified": fav.artist.is_verified,
-            "profile_image": fav.artist.profile_image.url
-            if fav.artist.profile_image
-            else "",
-            "favorited_at": fav.created_at.strftime("%b %d, %Y"),
-        }
-        for fav in favorites_qs
-    ]
+    favorites_list = []
+    for fav in favorites_qs:
+        fav_artist = fav.artist
+        fav_reviews = list(fav_artist.reviews.all())
+        fav_review_count = len(fav_reviews)
+        fav_avg_rating = (
+            round(sum(r.rating for r in fav_reviews) / fav_review_count, 1)
+            if fav_review_count > 0
+            else 4.8
+        )
+        fav_profile_image = ""
+        if fav_artist.profile_image:
+            try:
+                fav_profile_image = request.build_absolute_uri(fav_artist.profile_image.url)
+            except Exception:
+                fav_profile_image = fav_artist.profile_image.url
+        favorites_list.append(
+            {
+                "id": fav_artist.id,
+                "artist_id": fav_artist.id,
+                "stage_name": fav_artist.stage_name,
+                "category_name": fav_artist.category.name
+                if fav_artist.category
+                else "Performer",
+                "location": fav_artist.location,
+                "starting_price": str(fav_artist.starting_price),
+                "years_of_experience": fav_artist.years_of_experience,
+                "avg_rating": fav_avg_rating,
+                "review_count": fav_review_count,
+                "is_verified": fav_artist.is_verified,
+                "is_favorited": True,
+                "profile_image": fav_profile_image,
+                "featured_image": _resolve_artist_featured_image(fav_artist, request),
+                "favorited_at": fav.created_at.strftime("%b %d, %Y"),
+            }
+        )
 
     # Notifications & Event Reminders
     check_and_dispatch_event_reminders(user)
@@ -3246,6 +3286,7 @@ def customer_dashboard_view(request):
                 "confirmed_bookings": confirmed_bookings,
                 "completed_bookings": completed_bookings,
                 "cancelled_bookings": cancelled_bookings,
+                "favorite_artists_count": len(favorites_list),
             },
             "bookings": serialized_bookings,
             "recent_activity": recent_activity[:15],
@@ -3514,7 +3555,9 @@ def customer_toggle_favorite_view(request, artist_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Authentication required."}, status=401)
 
-    artist = ArtistProfile.objects.filter(id=artist_id, is_active=True).first()
+    artist = ArtistProfile.objects.filter(
+        id=artist_id, is_active=True, user__is_active=True
+    ).first()
     if not artist:
         return JsonResponse({"error": "Artist profile not found."}, status=404)
 
@@ -3528,11 +3571,17 @@ def customer_toggle_favorite_view(request, artist_id):
         is_fav = True
         msg = f"Added {artist.stage_name} to your favourites."
 
-    count = FavoriteArtist.objects.filter(customer=request.user).count()
+    count = FavoriteArtist.objects.filter(
+        customer=request.user,
+        artist__is_active=True,
+        artist__user__is_active=True,
+    ).count()
     return JsonResponse(
         {
             "message": msg,
+            "artist_id": artist.id,
             "is_favorite": is_fav,
+            "is_favorited": is_fav,
             "total_favorites": count,
         }
     )
