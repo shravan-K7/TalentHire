@@ -733,7 +733,8 @@ export default function CustomerBookingDetail({
                     {booking.artist_rating || '4.8'}
                   </span>
                   <span className="th-reviews-count">
-                    ({booking.artist_reviews_count || 96} reviews)
+                    ({booking.artist_reviews_count ?? 0}{' '}
+                    {booking.artist_reviews_count === 1 ? 'review' : 'reviews'})
                   </span>
                 </div>
               </div>

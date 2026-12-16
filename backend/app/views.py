@@ -61,6 +61,7 @@ from .models import (
     Booking,
     Portfolio,
     Payment,
+    Review,
     CustomerProfile,
     FavoriteArtist,
     Notification,
@@ -149,6 +150,9 @@ def serialize_user(user):
         "customer_profile": customer_data,
         "is_verified": customer_profile.is_verified if customer_profile else True,
         "role": role,
+        "unread_notifications_count": Notification.objects.filter(
+            user=user, is_read=False
+        ).count(),
     }
 
 
@@ -2990,7 +2994,7 @@ def customer_dashboard_view(request):
     # Bookings & Stats
     bookings_qs = (
         Booking.objects.filter(customer=user)
-        .select_related("artist", "artist__category", "payment")
+        .select_related("artist", "artist__category", "payment", "review")
         .order_by("-created_at")
     )
 
@@ -3152,6 +3156,19 @@ def customer_dashboard_view(request):
         raw_phone = getattr(b.artist, "phone", "") or "9876543210"
         artist_phone = raw_phone if is_contact_eligible else ""
         artist_whatsapp_url = generate_booking_whatsapp_url(b, user) if is_contact_eligible else ""
+        booking_review = getattr(b, "review", None)
+        review_data = (
+            {
+                "id": booking_review.id,
+                "rating": booking_review.rating,
+                "comment": booking_review.comment,
+                "created_at": booking_review.created_at.strftime("%b %d, %Y")
+                if booking_review.created_at
+                else "",
+            }
+            if booking_review
+            else None
+        )
 
         booking_item = {
             "id": b.id,
@@ -3205,6 +3222,8 @@ def customer_dashboard_view(request):
             "payment_deadline": (b.payment_deadline or b.expires_at).isoformat() if (b.payment_deadline or b.expires_at) else None,
             "payment": payment_data,
             "activities": activities,
+            "has_reviewed": bool(review_data),
+            "review": review_data,
         }
         serialized_bookings.append(booking_item)
 
@@ -3608,6 +3627,114 @@ def customer_toggle_favorite_view(request, artist_id):
             "is_favorited": is_fav,
             "total_favorites": count,
         }
+    )
+
+
+@csrf_protect
+@require_POST
+def customer_submit_booking_review_view(request, booking_id):
+    """Allow the owning customer to rate and review a completed booking once."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required."}, status=401)
+    if (
+        getattr(request.user, "artist_profile", None) is not None
+        or request.user.is_staff
+        or request.user.is_superuser
+    ):
+        return JsonResponse(
+            {"error": "Only customer accounts can submit booking reviews."},
+            status=403,
+        )
+
+    booking = (
+        Booking.objects.filter(id=booking_id)
+        .select_related("artist", "artist__user")
+        .first()
+    )
+    if not booking:
+        return JsonResponse({"error": "Booking not found."}, status=404)
+    if booking.customer_id != request.user.id:
+        return JsonResponse(
+            {"error": "You can only review your own bookings."},
+            status=403,
+        )
+    if booking.status != Booking.Status.COMPLETED:
+        return JsonResponse(
+            {"error": "Reviews can only be submitted after the booking is completed."},
+            status=400,
+        )
+    if Review.objects.filter(booking=booking).exists():
+        return JsonResponse(
+            {"error": "You have already reviewed this booking."},
+            status=400,
+        )
+
+    try:
+        payload = json.loads(request.body or "{}")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+
+    raw_rating = payload.get("rating")
+    try:
+        rating = int(raw_rating)
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {"error": "Rating must be a whole number between 1 and 5."},
+            status=400,
+        )
+    if rating < 1 or rating > 5:
+        return JsonResponse(
+            {"error": "Rating must be between 1 and 5."},
+            status=400,
+        )
+
+    comment = str(payload.get("comment") or "").strip()
+    if len(comment) > 1000:
+        return JsonResponse(
+            {"error": "Review comment must be 1000 characters or fewer."},
+            status=400,
+        )
+
+    review = Review.objects.create(
+        customer=request.user,
+        artist=booking.artist,
+        booking=booking,
+        rating=rating,
+        comment=comment,
+    )
+
+    if booking.artist and booking.artist.user_id:
+        customer_name = request.user.get_full_name() or request.user.username
+        Notification.objects.create(
+            user=booking.artist.user,
+            title="New Rating & Review Received",
+            message=f"{customer_name} rated your {booking.event_type} performance {rating}/5.",
+            notification_type=Notification.NotificationType.GENERAL,
+        )
+
+    agg = booking.artist.reviews.aggregate(
+        avg_rating=models.Avg("rating"),
+        review_count=models.Count("id"),
+    )
+    avg_val = round(float(agg["avg_rating"]), 1) if agg["avg_rating"] is not None else float(rating)
+    rev_count = int(agg["review_count"] or 1)
+
+    return JsonResponse(
+        {
+            "message": "Thank you! Your review has been submitted.",
+            "review": {
+                "id": review.id,
+                "booking_id": booking.id,
+                "rating": review.rating,
+                "comment": review.comment,
+                "created_at": review.created_at.strftime("%b %d, %Y")
+                if review.created_at
+                else "",
+            },
+            "artist_rating": avg_val,
+            "artist_reviews_count": rev_count,
+        },
+        status=201,
     )
 
 
@@ -5081,6 +5208,9 @@ def artist_dashboard_view(request):
                 "pending_earnings": str(pending_earnings),
                 "average_rating": avg_rating,
                 "total_reviews": len(reviews_data),
+                "favorite_count": FavoriteArtist.objects.filter(
+                    artist=artist, customer__is_active=True
+                ).count(),
             },
             "bookings": serialized_bookings,
             "upcoming_performances": [

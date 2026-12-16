@@ -965,6 +965,9 @@ function CustomerDashboard({
   async function handleMarkNotificationsRead() {
     try {
       await markNotificationsRead();
+      if (onUserUpdate && user) {
+        onUserUpdate({ ...user, unread_notifications_count: 0 });
+      }
       showToast("All notifications marked as read.");
       refreshDashboard();
     } catch (err) {
@@ -2557,11 +2560,22 @@ function CustomerDashboard({
                               className="cd-btn-primary small"
                               onClick={() =>
                                 navigate
+                                  ? navigate(`/book-artist/${favArtistId}`)
+                                  : (window.location.href = `/book-artist/${favArtistId}`)
+                              }
+                            >
+                              Book Now
+                            </button>
+                            <button
+                              type="button"
+                              className="cd-btn-outline small"
+                              onClick={() =>
+                                navigate
                                   ? navigate(`/artists/${favArtistId}`)
                                   : (window.location.href = `/artists/${favArtistId}`)
                               }
                             >
-                              View & Book
+                              Profile
                             </button>
                             <button
                               type="button"

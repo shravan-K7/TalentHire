@@ -1,9 +1,9 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import gsap from "gsap";
-import { Users } from "lucide-react";
+import { Users, Star } from "lucide-react";
 import PaymentCountdown from "./PaymentCountdown";
 import EventCountdown from "./EventCountdown";
-import { checkBookingExpiry } from "../../services/authService";
+import { checkBookingExpiry, submitBookingReview } from "../../services/authService";
 import "../../css/MyBookingsDashboard.css";
 
 // Dynamic dark palette for artist initials fallback (deterministic hash by artist name/ID)
@@ -915,6 +915,44 @@ export default function CustomerBookingsDashboard({
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
+  // Rate & Review modal state
+  const [reviewModalBooking, setReviewModalBooking] = useState(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [submittedReviews, setSubmittedReviews] = useState({});
+
+  function openReviewModal(bookingItem) {
+    setReviewModalBooking(bookingItem);
+    setReviewRating(5);
+    setReviewComment("");
+    setReviewError("");
+  }
+
+  async function handleReviewSubmit(e) {
+    e.preventDefault();
+    if (!reviewModalBooking || reviewSubmitting) return;
+    setReviewSubmitting(true);
+    setReviewError("");
+    try {
+      const res = await submitBookingReview(reviewModalBooking.id, {
+        rating: reviewRating,
+        comment: reviewComment.trim(),
+      });
+      setSubmittedReviews((prev) => ({
+        ...prev,
+        [reviewModalBooking.id]: res.review || { rating: reviewRating, comment: reviewComment.trim() },
+      }));
+      setReviewModalBooking(null);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setReviewError(err.message || "Could not submit review.");
+    } finally {
+      setReviewSubmitting(false);
+    }
+  }
+
   const dashboardRef = useRef(null);
   const statsRef = useRef(null);
   const cardsListRef = useRef(null);
@@ -1607,20 +1645,20 @@ export default function CustomerBookingsDashboard({
                         >
                           View Details
                         </button>
-                        <button
-                          type="button"
-                          className="th-btn-act secondary"
-                          onClick={() =>
-                            onContactSupport
-                              ? onContactSupport()
-                              : navigate
-                                ? navigate("/profile?tab=support")
-                                : (window.location.href =
-                                    "/profile?tab=support")
-                          }
-                        >
-                          Rate & Review
-                        </button>
+                        {(b.has_reviewed || submittedReviews[b.id]) ? (
+                          <span className="th-reviewed-pill">
+                            <Star size={13} fill="#F59E0B" stroke="#F59E0B" aria-hidden="true" />
+                            Reviewed ({(submittedReviews[b.id] || b.review)?.rating || 5}/5)
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="th-btn-act secondary"
+                            onClick={() => openReviewModal(b)}
+                          >
+                            Rate & Review
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="th-btn-act secondary"
@@ -1697,6 +1735,104 @@ export default function CustomerBookingsDashboard({
             >
               ›
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Rate & Review Modal */}
+      {reviewModalBooking && (
+        <div
+          className="th-review-modal-backdrop"
+          onClick={() => !reviewSubmitting && setReviewModalBooking(null)}
+        >
+          <div
+            className="th-review-modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="th-review-modal-title"
+          >
+            <div className="th-review-modal-header">
+              <div>
+                <h3 id="th-review-modal-title" className="th-review-modal-title">
+                  Rate & Review {reviewModalBooking.artist_name}
+                </h3>
+                <p className="th-review-modal-sub">
+                  {reviewModalBooking.event_type} · Booking #{reviewModalBooking.id}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="th-review-modal-close"
+                onClick={() => !reviewSubmitting && setReviewModalBooking(null)}
+                aria-label="Close review modal"
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={handleReviewSubmit} className="th-review-modal-form">
+              {reviewError && (
+                <div className="th-review-error" role="alert">
+                  {reviewError}
+                </div>
+              )}
+
+              <div className="th-review-stars-block">
+                <label className="th-review-label">Your Rating *</label>
+                <div className="th-review-stars-row" role="radiogroup" aria-label="Star rating">
+                  {[1, 2, 3, 4, 5].map((starVal) => (
+                    <button
+                      key={starVal}
+                      type="button"
+                      className={`th-review-star-btn ${starVal <= reviewRating ? "active" : ""}`}
+                      onClick={() => setReviewRating(starVal)}
+                      aria-label={`${starVal} star${starVal === 1 ? "" : "s"}`}
+                    >
+                      <Star
+                        size={24}
+                        fill={starVal <= reviewRating ? "#F59E0B" : "none"}
+                        stroke={starVal <= reviewRating ? "#F59E0B" : "#6B7280"}
+                      />
+                    </button>
+                  ))}
+                  <span className="th-review-rating-text">{reviewRating} / 5</span>
+                </div>
+              </div>
+
+              <div className="th-review-field">
+                <label htmlFor="th-review-comment" className="th-review-label">
+                  Share your experience (optional)
+                </label>
+                <textarea
+                  id="th-review-comment"
+                  className="th-review-textarea"
+                  rows={3}
+                  maxLength={1000}
+                  placeholder="How was the artist's performance, punctuality, and audience engagement?"
+                  value={reviewComment}
+                  onChange={(e) => setReviewComment(e.target.value)}
+                />
+              </div>
+
+              <div className="th-review-modal-actions">
+                <button
+                  type="button"
+                  className="th-btn-act secondary"
+                  onClick={() => setReviewModalBooking(null)}
+                  disabled={reviewSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="th-btn-act primary"
+                  disabled={reviewSubmitting}
+                >
+                  {reviewSubmitting ? "Submitting..." : "Submit Review"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

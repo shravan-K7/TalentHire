@@ -361,6 +361,28 @@ export async function toggleFavoriteArtist(artistId) {
   return data
 }
 
+export async function submitBookingReview(bookingId, { rating, comment = '' }) {
+  const token = await getCsrfToken()
+
+  const response = await fetch(`/api/customer/bookings/${bookingId}/review/`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': token,
+    },
+    body: JSON.stringify({ rating, comment }),
+  })
+
+  const data = await readResponse(response)
+
+  if (!response.ok) {
+    throw new Error(data.error || 'Failed to submit review.')
+  }
+
+  return data
+}
+
 export async function fetchCustomerCancelPreview(bookingId) {
   const response = await fetch(`/api/customer/bookings/${bookingId}/cancel-preview/`, {
     method: 'GET',

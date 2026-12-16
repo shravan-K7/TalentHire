@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Search,
   X,
+  Heart,
 } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
@@ -95,6 +96,7 @@ function ArtistsList({ user, onLogout, navigate }) {
   const [gender, setGender] = useState('all');
   const [artistType, setArtistType] = useState('all');
   const [sort, setSort] = useState('featured');
+  const [savedOnly, setSavedOnly] = useState(false);
 
   // Top Tabs: 'artists' | 'teams'
   const [activeTab, setActiveTab] = useState(() => {
@@ -349,6 +351,7 @@ function ArtistsList({ user, onLogout, navigate }) {
     setGender('all');
     setArtistType('all');
     setSort('featured');
+    setSavedOnly(false);
     if (window.history.replaceState) {
       window.history.replaceState(null, '', window.location.pathname);
     }
@@ -496,12 +499,6 @@ function ArtistsList({ user, onLogout, navigate }) {
         window.location.assign(`/book-artist/${artistId}`);
       }
     }
-  }
-
-  // Open Video Preview Modal
-  function handleOpenVideoPreview(e, artist) {
-    e.stopPropagation();
-    setPreviewArtist(artist);
   }
 
   function handleCloseVideoPreview() {
@@ -836,6 +833,24 @@ function ArtistsList({ user, onLogout, navigate }) {
                 </button>
               );
             })}
+
+            {isCustomerAccount && (
+              <button
+                type="button"
+                className={`category-pill-btn ${savedOnly ? 'active' : ''}`}
+                onClick={() => setSavedOnly((prev) => !prev)}
+                aria-pressed={savedOnly}
+                title="Show only your saved favourite artists"
+              >
+                <Heart
+                  size={14}
+                  fill={savedOnly ? '#FFFFFF' : 'none'}
+                  stroke="currentColor"
+                  aria-hidden="true"
+                />
+                <span>Saved only</span>
+              </button>
+            )}
           </nav>
 
           {/* Error Message */}
@@ -862,7 +877,7 @@ function ArtistsList({ user, onLogout, navigate }) {
                 </div>
               ))}
             </div>
-          ) : artists.length === 0 ? (
+          ) : (savedOnly ? artists.filter((a) => a.is_favorited) : artists).length === 0 ? (
             <div className="explore-empty-state">
               <div className="empty-state-icon" aria-hidden="true">
                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#FF5722" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -870,9 +885,13 @@ function ArtistsList({ user, onLogout, navigate }) {
                   <line x1="8" y1="12" x2="16" y2="12" />
                 </svg>
               </div>
-              <h2 className="explore-empty-title">No artists found</h2>
+              <h2 className="explore-empty-title">
+                {savedOnly ? 'No saved artists in these results' : 'No artists found'}
+              </h2>
               <p className="explore-empty-desc">
-                We couldn&apos;t find any artists matching your current search or filter criteria.
+                {savedOnly
+                  ? 'Tap the heart icon on any artist card to save them to your favourites, or disable Saved only.'
+                  : "We couldn't find any artists matching your current search or filter criteria."}
               </p>
               <button
                 type="button"
@@ -884,7 +903,7 @@ function ArtistsList({ user, onLogout, navigate }) {
             </div>
           ) : (
             <div className="explore-artists-grid" data-reveal-group>
-              {artists.map((artist) => {
+              {(savedOnly ? artists.filter((a) => a.is_favorited) : artists).map((artist) => {
                 const imageSrc = artist.featured_image || artist.profile_image;
                 const showImage = Boolean(imageSrc && !imageErrors[artist.id]);
                 const displayCategory = artist.category_name || 'Performer';

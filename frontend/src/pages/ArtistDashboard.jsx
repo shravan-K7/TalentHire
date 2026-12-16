@@ -299,9 +299,6 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
   // Support Inquiry State
   const [supportForm, setSupportForm] = useState({ subject: "", message: "" });
   const [unreadSupportCount, setUnreadSupportCount] = useState(0);
-  const [supportSending, setSupportSending] = useState(false);
-  const [supportSuccessMsg, setSupportSuccessMsg] = useState("");
-  const [supportErrorMsg, setSupportErrorMsg] = useState("");
 
   // Mini calendar schedule state on Dashboard overview
   const [scheduleMonth, setScheduleMonth] = useState(() => new Date());
@@ -420,28 +417,6 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
     setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? "" : prev));
     }, 3500);
-  }
-
-  async function handleSupportSubmit(e) {
-    e.preventDefault();
-    setSupportSending(true);
-    setSupportSuccessMsg("");
-    setSupportErrorMsg("");
-    try {
-      const res = await submitSupportInquiry(supportForm);
-      setSupportSuccessMsg(
-        res.message ||
-          "Your inquiry has been submitted. Our support team will assist you shortly.",
-      );
-      setSupportForm({ subject: "", message: "" });
-      showToast("Support inquiry submitted.");
-    } catch (err) {
-      setSupportErrorMsg(
-        err.message || "Failed to submit support inquiry. Please try again.",
-      );
-    } finally {
-      setSupportSending(false);
-    }
   }
 
   const loadPendingRescheduling = useCallback(async () => {
@@ -2100,6 +2075,16 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
                   <div className="artist-stat-label">Total Earnings</div>
                   <div className="artist-stat-value text-earnings">
                     ₹{stats.total_earnings ?? "0.00"}
+                  </div>
+                </div>
+
+                <div
+                  className="artist-dash-stat-card"
+                  onClick={() => switchTab("profile")}
+                >
+                  <div className="artist-stat-label">Saved by Customers</div>
+                  <div className="artist-stat-value">
+                    {stats.favorite_count ?? 0}
                   </div>
                 </div>
               </div>
