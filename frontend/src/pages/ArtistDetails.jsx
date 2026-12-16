@@ -273,6 +273,9 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
       else window.location.assign(dest);
       return;
     }
+    if (isArtistAccount || isAdminAccount || isOwner) {
+      return;
+    }
 
     setShortlistLoading(true);
     setShortlistMsg('');
@@ -319,7 +322,12 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
   }
 
   const isOwner = user && artist && user.artist_profile && user.artist_profile.id === artist.id;
-  const isArtistAccount = user?.role === 'artist' || user?.is_artist;
+  const isArtistAccount = Boolean(
+    user && (user.role === 'artist' || user.is_artist || user.artist_profile)
+  );
+  const isAdminAccount = Boolean(
+    user && (user.role === 'admin' || user.is_staff || user.is_superuser)
+  );
   const rawTravel = artist?.travel_availability_display || 'Across my state';
   const travelDisplay =
     (artist?.travel_availability === 'city' || rawTravel.toLowerCase() === 'within my city') && artist?.location
@@ -1001,7 +1009,7 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                     </div>
                   </div>
 
-                  {!isOwner && (
+                  {!isOwner && !isArtistAccount && !isAdminAccount && (
                     <button
                       type="button"
                       className={`booking-btn-shortlist ${isShortlisted ? 'is-shortlisted' : ''}`}

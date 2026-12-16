@@ -20,7 +20,13 @@ function FavoriteHeartButton({
   const isOwner = Boolean(
     user?.artist_profile?.id && Number(user.artist_profile.id) === Number(artistId)
   );
-  if (!artistId || isOwner) {
+  const isArtistAccount = Boolean(
+    user?.is_artist || user?.artist_profile || user?.role === 'artist'
+  );
+  const isAdminAccount = Boolean(
+    user?.is_staff || user?.is_superuser || user?.role === 'admin'
+  );
+  if (!artistId || isOwner || isArtistAccount || isAdminAccount) {
     return null;
   }
 

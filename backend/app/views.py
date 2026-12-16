@@ -1661,7 +1661,12 @@ def artists_list_view(request):
         State.objects.annotate(dist_count=models.Count("districts")).values_list("id", "dist_count")
     )
     favorited_artist_ids = set()
-    if request.user.is_authenticated:
+    if (
+        request.user.is_authenticated
+        and getattr(request.user, "artist_profile", None) is None
+        and not request.user.is_staff
+        and not request.user.is_superuser
+    ):
         favorited_artist_ids = set(
             FavoriteArtist.objects.filter(customer=request.user).values_list("artist_id", flat=True)
         )
@@ -1905,7 +1910,12 @@ def artist_detail_view(request, artist_id):
         ]
 
     is_favorited = False
-    if request.user.is_authenticated:
+    if (
+        request.user.is_authenticated
+        and getattr(request.user, "artist_profile", None) is None
+        and not request.user.is_staff
+        and not request.user.is_superuser
+    ):
         is_favorited = FavoriteArtist.objects.filter(
             customer=request.user, artist=artist
         ).exists()
@@ -3554,6 +3564,20 @@ def customer_toggle_favorite_view(request, artist_id):
     """Add or remove an artist from customer's saved favorites."""
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Authentication required."}, status=401)
+    if getattr(request.user, "artist_profile", None) is not None:
+        return JsonResponse(
+            {
+                "error": "Artist accounts cannot add favourites. Only customer accounts can save favourite artists."
+            },
+            status=403,
+        )
+    if request.user.is_staff or request.user.is_superuser:
+        return JsonResponse(
+            {
+                "error": "Admin accounts cannot add favourites. Only customer accounts can save favourite artists."
+            },
+            status=403,
+        )
 
     artist = ArtistProfile.objects.filter(
         id=artist_id, is_active=True, user__is_active=True

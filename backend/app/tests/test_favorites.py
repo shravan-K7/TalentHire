@@ -27,6 +27,12 @@ class FavoriteArtistTests(TestCase):
             email="fav_b@example.com",
             password="Password123!",
         )
+        self.admin_user = User.objects.create_user(
+            username="fav_admin",
+            email="fav_admin@example.com",
+            password="Password123!",
+            is_staff=True,
+        )
         self.artist_user_1 = User.objects.create_user(
             username="fav_artist_1",
             email="artist1@example.com",
@@ -74,6 +80,24 @@ class FavoriteArtistTests(TestCase):
     def test_toggle_favorite_requires_authentication(self):
         res = self.client.post(f"/api/customer/favorites/{self.artist_1.id}/toggle/")
         self.assertEqual(res.status_code, 401)
+        self.assertEqual(FavoriteArtist.objects.count(), 0)
+
+    def test_artist_and_admin_accounts_cannot_add_favorites(self):
+        # Artist cannot favorite another artist or themselves
+        self.client.force_login(self.artist_user_1)
+        res_other = self.client.post(f"/api/customer/favorites/{self.artist_2.id}/toggle/")
+        self.assertEqual(res_other.status_code, 403)
+        self.assertIn("Artist accounts cannot add favourites", res_other.json()["error"])
+
+        res_self = self.client.post(f"/api/customer/favorites/{self.artist_1.id}/toggle/")
+        self.assertEqual(res_self.status_code, 403)
+
+        # Admin cannot favorite an artist
+        self.client.force_login(self.admin_user)
+        res_admin = self.client.post(f"/api/customer/favorites/{self.artist_1.id}/toggle/")
+        self.assertEqual(res_admin.status_code, 403)
+        self.assertIn("Admin accounts cannot add favourites", res_admin.json()["error"])
+
         self.assertEqual(FavoriteArtist.objects.count(), 0)
 
     def test_toggle_favorite_adds_and_removes_artist(self):
