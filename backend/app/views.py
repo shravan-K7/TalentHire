@@ -946,6 +946,9 @@ def artist_profile_view(request):
                         "location": instance.location,
                         "phone": instance.phone,
                         "starting_price": str(instance.starting_price),
+                        "max_performing_hours": float(instance.max_performing_hours)
+                        if instance.max_performing_hours is not None
+                        else None,
                         "years_of_experience": instance.years_of_experience,
                         "performance_types": instance.performance_types,
                         "travel_availability": instance.travel_availability,
@@ -1001,6 +1004,8 @@ def artist_profile_view(request):
             post_data["location"] = instance.location
         if "starting_price" not in raw_json:
             post_data["starting_price"] = str(instance.starting_price)
+        if "max_performing_hours" not in raw_json and instance.max_performing_hours is not None:
+            post_data["max_performing_hours"] = str(instance.max_performing_hours)
 
     category_val = post_data.get("category", "").strip()
     other_category_val = post_data.get("other_category", "").strip()
@@ -1114,6 +1119,9 @@ def artist_profile_view(request):
                         "location": artist.location,
                         "phone": artist.phone,
                         "starting_price": str(artist.starting_price),
+                        "max_performing_hours": float(artist.max_performing_hours)
+                        if artist.max_performing_hours is not None
+                        else None,
                         "years_of_experience": artist.years_of_experience,
                         "performance_types": artist.performance_types,
                         "travel_availability": artist.travel_availability,
@@ -1255,6 +1263,9 @@ def serialize_artist_summary(artist, request=None, state_district_counts=None, i
         "category_name": artist.category.name if artist.category else "",
         "gender": artist.gender,
         "starting_price": str(artist.starting_price),
+        "max_performing_hours": float(artist.max_performing_hours)
+        if artist.max_performing_hours is not None
+        else None,
         "location": artist.location,
         "bio": artist.bio,
         "years_of_experience": artist.years_of_experience,
@@ -2605,6 +2616,30 @@ def create_booking_view(request):
         return JsonResponse(
             {"error": "You cannot book your own artist profile."}, status=400
         )
+
+    if artist.max_performing_hours is not None:
+        max_hrs = float(artist.max_performing_hours)
+        dur_lower = performance_duration.lower().strip()
+        if dur_lower == "to be discussed" or "+" in dur_lower:
+            parsed_hrs = None
+        elif dur_lower.startswith("30 minute"):
+            parsed_hrs = 0.5
+        else:
+            import re
+            m = re.search(r"(\d+(?:\.\d+)?)", dur_lower)
+            parsed_hrs = float(m.group(1)) if m else None
+        if parsed_hrs is None or parsed_hrs > max_hrs:
+            max_label = (
+                f"{int(max_hrs)} hour{'s' if int(max_hrs) != 1 else ''}"
+                if max_hrs.is_integer()
+                else f"{max_hrs:g} hours"
+            )
+            return JsonResponse(
+                {
+                    "error": f"This artist performs for up to {max_label} max. Please select a shorter duration."
+                },
+                status=400,
+            )
 
     from django.utils.dateparse import parse_datetime, parse_date, parse_time
 
@@ -5179,6 +5214,9 @@ def artist_dashboard_view(request):
                 "location": artist.location,
                 "phone": artist.phone,
                 "starting_price": str(artist.starting_price),
+                "max_performing_hours": float(artist.max_performing_hours)
+                if artist.max_performing_hours is not None
+                else None,
                 "years_of_experience": artist.years_of_experience,
                 "performance_types": artist.performance_types,
                 "travel_availability": artist.travel_availability,

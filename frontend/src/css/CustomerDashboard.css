@@ -826,6 +826,14 @@
   object-fit: cover;
 }
 
+.cd-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+  flex-wrap: wrap;
+}
+
 .cd-form-actions-row {
   display: flex;
   align-items: center;

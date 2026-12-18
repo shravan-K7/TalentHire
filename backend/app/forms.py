@@ -1,3 +1,4 @@
+from decimal import Decimal
 import json
 from django import forms
 from .models import ArtistProfile
@@ -33,6 +34,13 @@ class ArtistProfileForm(forms.ModelForm):
         max_value=100,
         initial=0,
     )
+    max_performing_hours = forms.DecimalField(
+        required=False,
+        min_value=Decimal("0.5"),
+        max_value=Decimal("24.0"),
+        max_digits=4,
+        decimal_places=1,
+    )
 
     class Meta:
         model = ArtistProfile
@@ -45,6 +53,7 @@ class ArtistProfileForm(forms.ModelForm):
             "phone",
             "profile_image",
             "starting_price",
+            "max_performing_hours",
             "years_of_experience",
             "performance_types",
             "travel_availability",

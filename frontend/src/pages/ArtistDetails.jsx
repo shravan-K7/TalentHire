@@ -670,9 +670,9 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
 
                   <div className="artist-stat-card">
                     <span className="artist-stat-value">
-                      {artist.response_time || '< 2 hrs'}
+                      {artist.max_performing_hours} hr
                     </span>
-                    <span className="artist-stat-label">Response time</span>
+                    <span className="artist-stat-label">Performing hours</span>
                   </div>
                 </section>
 
@@ -957,6 +957,28 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
                       ) : (
                         <span className="booking-coverage-subtext">Coverage not specified</span>
                       )}
+                    </div>
+                  </div>
+
+                  <div className="booking-travel-highlight">
+                    <div className="booking-travel-icon-wrap" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FF5722" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="10" />
+                        <polyline points="12 6 12 12 16 14" />
+                      </svg>
+                    </div>
+                    <div className="booking-travel-content">
+                      <span className="booking-travel-title">Performing Hours</span>
+                      <span className="booking-travel-value">
+                        {artist.max_performing_hours
+                          ? `Up to ${Number(artist.max_performing_hours)} ${Number(artist.max_performing_hours) === 1 ? 'hour' : 'hours'} max`
+                          : 'Flexible duration'}
+                      </span>
+                      <span className="booking-coverage-subtext">
+                        {artist.max_performing_hours
+                          ? `Customers can book 30 mins up to ${Number(artist.max_performing_hours)} ${Number(artist.max_performing_hours) === 1 ? 'hour' : 'hours'}.`
+                          : 'Duration options can be selected in the booking form.'}
+                      </span>
                     </div>
                   </div>
 

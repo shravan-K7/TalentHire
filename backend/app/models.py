@@ -182,6 +182,13 @@ class ArtistProfile(models.Model):
         decimal_places=2,
         default=0,
     )
+    max_performing_hours = models.DecimalField(
+        max_digits=4,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        default=None,
+    )
     is_verified = models.BooleanField(default=False)
     rejection_notes = models.TextField(blank=True, default="")
     is_active = models.BooleanField(default=True)

@@ -230,6 +230,7 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
     other_category: "",
     gender: "male",
     starting_price: "",
+    max_performing_hours: "",
     years_of_experience: 0,
     phone: "",
     location: "",
@@ -439,6 +440,11 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
         category: artist.category_id ? String(artist.category_id) : "",
         gender: artist.gender || "male",
         starting_price: artist.starting_price || "",
+        max_performing_hours:
+          artist.max_performing_hours !== null &&
+          artist.max_performing_hours !== undefined
+            ? String(artist.max_performing_hours)
+            : "",
         years_of_experience: artist.years_of_experience || 0,
         phone: artist.phone || "",
         location: artist.location || "",
@@ -483,6 +489,11 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
             category: artist.category_id ? String(artist.category_id) : "",
             gender: artist.gender || "male",
             starting_price: artist.starting_price || "",
+            max_performing_hours:
+              artist.max_performing_hours !== null &&
+              artist.max_performing_hours !== undefined
+                ? String(artist.max_performing_hours)
+                : "",
             years_of_experience: artist.years_of_experience || 0,
             phone: artist.phone || "",
             location: artist.location || "",
@@ -1099,6 +1110,10 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
       }
       formData.append("gender", editForm.gender);
       formData.append("starting_price", editForm.starting_price);
+      formData.append(
+        "max_performing_hours",
+        editForm.max_performing_hours || "",
+      );
       formData.append(
         "years_of_experience",
         String(editForm.years_of_experience || 0),
@@ -2966,6 +2981,34 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
                       }
                       required
                     />
+                  </div>
+
+                  <div className="cd-form-group">
+                    <label className="cd-label" htmlFor="max_performing_hours">
+                      Max Performing Hours
+                    </label>
+                    <select
+                      id="max_performing_hours"
+                      className="cd-select"
+                      value={editForm.max_performing_hours}
+                      onChange={(e) =>
+                        setEditForm((p) => ({
+                          ...p,
+                          max_performing_hours: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">Flexible / No fixed limit</option>
+                      <option value="1">Up to 1 hour</option>
+                      <option value="1.5">Up to 1.5 hours</option>
+                      <option value="2">Up to 2 hours</option>
+                      <option value="2.5">Up to 2.5 hours</option>
+                      <option value="3">Up to 3 hours</option>
+                      <option value="4">Up to 4 hours</option>
+                      <option value="5">Up to 5 hours</option>
+                      <option value="6">Up to 6 hours</option>
+                      <option value="8">Up to 8 hours</option>
+                    </select>
                   </div>
 
                   <div className="cd-form-group">

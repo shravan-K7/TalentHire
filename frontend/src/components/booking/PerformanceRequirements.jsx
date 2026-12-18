@@ -1,11 +1,17 @@
 const DURATION_OPTIONS = [
-  '30 minutes',
-  '1 hour',
-  '1.5 hours',
-  '2 hours',
-  '3 hours',
-  '4+ hours',
-  'To be discussed',
+  { label: '30 minutes', hours: 0.5 },
+  { label: '1 hour', hours: 1 },
+  { label: '1.5 hours', hours: 1.5 },
+  { label: '2 hours', hours: 2 },
+  { label: '2.5 hours', hours: 2.5 },
+  { label: '3 hours', hours: 3 },
+  { label: '3.5 hours', hours: 3.5 },
+  { label: '4 hours', hours: 4 },
+  { label: '5 hours', hours: 5 },
+  { label: '6 hours', hours: 6 },
+  { label: '8 hours', hours: 8 },
+  { label: '4+ hours', hours: null },
+  { label: 'To be discussed', hours: null },
 ];
 
 export default function PerformanceRequirements({
@@ -13,7 +19,22 @@ export default function PerformanceRequirements({
   handleChange,
   fieldError = { field: '', message: '' },
   onFocusField,
+  maxPerformingHours = null,
 }) {
+  const maxHoursNum =
+    maxPerformingHours !== null &&
+    maxPerformingHours !== undefined &&
+    maxPerformingHours !== '' &&
+    !Number.isNaN(Number(maxPerformingHours))
+      ? Number(maxPerformingHours)
+      : null;
+
+  const availableOptions = DURATION_OPTIONS.filter((opt) => {
+    if (maxHoursNum === null) {
+      return opt.hours === null || [0.5, 1, 1.5, 2, 2.5, 3].includes(opt.hours);
+    }
+    return opt.hours !== null && opt.hours <= maxHoursNum;
+  });
   return (
     <div className="booking-card" id="performanceRequirementsCard">
       <div className="booking-card-header">
@@ -64,12 +85,17 @@ export default function PerformanceRequirements({
             required
           >
             <option value="" disabled>Select duration</option>
-            {DURATION_OPTIONS.map((dur) => (
-              <option key={dur} value={dur}>
-                {dur}
+            {availableOptions.map((opt) => (
+              <option key={opt.label} value={opt.label}>
+                {opt.label}
               </option>
             ))}
           </select>
+          {maxHoursNum !== null && (
+            <p className="booking-field-hint" style={{ marginTop: '6px', fontSize: '0.82rem', color: '#a0a0a0' }}>
+              Artist performs up to {maxHoursNum} {maxHoursNum === 1 ? 'hour' : 'hours'} max.
+            </p>
+          )}
           {fieldError.field === 'performanceDuration' && (
             <div className="booking-field-pointer" role="alert">
               <span>{fieldError.message}</span>

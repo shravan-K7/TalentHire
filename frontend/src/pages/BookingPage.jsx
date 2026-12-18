@@ -665,6 +665,7 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
                 handleChange={handleChange}
                 fieldError={fieldError}
                 onFocusField={handleFocusField}
+                maxPerformingHours={artist?.max_performing_hours}
               />
 
               {/* Submit Button */}
