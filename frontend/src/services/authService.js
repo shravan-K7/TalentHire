@@ -1717,6 +1717,127 @@ export async function createRazorpayOrderTeamBooking(bookingId) {
     return data;
 }
 
+// ===========================================================================
+// Artist Offers & Discounts API (Phase 2)
+// ===========================================================================
+
+function buildApiError(message, status, data) {
+    const err = new Error(message);
+    err.status = status;
+    err.data = data;
+    return err;
+}
+
+export async function fetchArtistOffers() {
+    const response = await fetch("/api/artist/offers/", {
+        method: "GET",
+        credentials: "include",
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw buildApiError(
+            data.error || "Failed to load offers.",
+            response.status,
+            data
+        );
+    }
+    return data;
+}
+
+export async function fetchArtistOfferDetail(offerId) {
+    const response = await fetch(`/api/artist/offers/${offerId}/`, {
+        method: "GET",
+        credentials: "include",
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw buildApiError(
+            data.error || "Failed to load offer details.",
+            response.status,
+            data
+        );
+    }
+    return data;
+}
+
+export async function createArtistOffer({ discount_percentage, start_date = null, end_date = null, is_active = true }) {
+    const token = await getCsrfToken();
+    const response = await fetch("/api/artist/offers/", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": token,
+        },
+        body: JSON.stringify({
+            discount_percentage,
+            start_date,
+            end_date,
+            is_active,
+        }),
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw buildApiError(
+            data.error || "Failed to create offer.",
+            response.status,
+            data
+        );
+    }
+    return data;
+}
+
+export async function updateArtistOffer(offerId, payload) {
+    const token = await getCsrfToken();
+    const body = {};
+    if ("discount_percentage" in payload) body.discount_percentage = payload.discount_percentage;
+    if ("start_date" in payload) body.start_date = payload.start_date;
+    if ("end_date" in payload) body.end_date = payload.end_date;
+    if ("is_active" in payload) body.is_active = payload.is_active;
+
+    const response = await fetch(`/api/artist/offers/${offerId}/`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": token,
+        },
+        body: JSON.stringify(body),
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw buildApiError(
+            data.error || "Failed to update offer.",
+            response.status,
+            data
+        );
+    }
+    return data;
+}
+
+export async function toggleArtistOffer(offerId, isActive) {
+    const token = await getCsrfToken();
+    const hasExplicitState = typeof isActive === "boolean";
+    const response = await fetch(`/api/artist/offers/${offerId}/toggle/`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": token,
+        },
+        body: hasExplicitState ? JSON.stringify({ is_active: isActive }) : JSON.stringify({}),
+    });
+    const data = await readResponse(response);
+    if (!response.ok) {
+        throw buildApiError(
+            data.error || "Failed to update offer status.",
+            response.status,
+            data
+        );
+    }
+    return data;
+}
+
 
 
 

@@ -31,9 +31,23 @@ export default function BookingSummary({ artist, formData }) {
     'Performer';
 
   const location = currentArtist.location || 'India';
-  const startingPrice = currentArtist.starting_price
-    ? Number(currentArtist.starting_price).toLocaleString('en-IN')
-    : null;
+  const activeOffer =
+    currentArtist.active_offer && currentArtist.active_offer.status === 'active'
+      ? currentArtist.active_offer
+      : null;
+  const originalFeeNum = activeOffer
+    ? Number(activeOffer.original_price || currentArtist.starting_price || 0)
+    : Number(currentArtist.starting_price || 0);
+  const discountedFeeNum = activeOffer
+    ? Number(activeOffer.discounted_price || originalFeeNum)
+    : originalFeeNum;
+  const discountAmountNum = activeOffer ? Number(activeOffer.discount_amount || 0) : 0;
+  const discountPctNum = activeOffer ? Number(activeOffer.discount_percentage || 0) : 0;
+  const discountPctLabel = activeOffer
+    ? `${discountPctNum % 1 === 0 ? discountPctNum.toFixed(0) : discountPctNum}% OFF`
+    : '';
+  const startingPrice = originalFeeNum > 0 ? originalFeeNum.toLocaleString('en-IN') : null;
+  const finalFeeFormatted = discountedFeeNum > 0 ? discountedFeeNum.toLocaleString('en-IN') : null;
 
   // Formatted date and time string
   const dateFormatted = formatDisplayDate(formData.event_date);
@@ -43,8 +57,8 @@ export default function BookingSummary({ artist, formData }) {
   // Budget display
   const budgetValue = formData.budget
     ? `₹${Number(formData.budget).toLocaleString('en-IN')}`
-    : startingPrice
-    ? `₹${startingPrice}`
+    : finalFeeFormatted
+    ? `₹${finalFeeFormatted}`
     : '—';
 
   return (
@@ -79,10 +93,22 @@ export default function BookingSummary({ artist, formData }) {
             <span className="booking-artist-stat-val">{location}</span>
           </div>
           <div className="booking-artist-stat text-right">
-            <span className="booking-artist-stat-label">Starting price</span>
-            <span className="booking-artist-price-val">
-              {startingPrice ? `₹${startingPrice}` : 'On Request'}
-            </span>
+            <span className="booking-artist-stat-label">Performance fee</span>
+            {activeOffer && finalFeeFormatted ? (
+              <div className="booking-artist-offer-wrap">
+                <div className="booking-artist-offer-top">
+                  <span className="booking-artist-price-original">
+                    ₹{startingPrice}
+                  </span>
+                  <span className="booking-discount-badge">{discountPctLabel}</span>
+                </div>
+                <span className="booking-artist-price-val">₹{finalFeeFormatted}</span>
+              </div>
+            ) : (
+              <span className="booking-artist-price-val">
+                {startingPrice ? `₹${startingPrice}` : 'On Request'}
+              </span>
+            )}
           </div>
         </div>
 
@@ -141,9 +167,40 @@ export default function BookingSummary({ artist, formData }) {
             <span className="booking-summary-value">{formData.expected_audience_size || '—'}</span>
           </div>
 
-          <div className="booking-summary-row is-budget">
+          {activeOffer && (
+            <div className="booking-summary-pricing">
+              <div className="booking-summary-row">
+                <span className="booking-summary-label">Original artist fee</span>
+                <span className="booking-summary-value booking-summary-strike">
+                  ₹{originalFeeNum.toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="booking-summary-row">
+                <span className="booking-summary-label">Applied discount</span>
+                <span className="booking-summary-value booking-summary-discount-text">
+                  {discountPctNum % 1 === 0 ? discountPctNum.toFixed(0) : discountPctNum}%
+                </span>
+              </div>
+              <div className="booking-summary-row">
+                <span className="booking-summary-label">Discount amount</span>
+                <span className="booking-summary-value booking-summary-savings">
+                  -₹{discountAmountNum.toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="booking-summary-row is-budget">
+                <span className="booking-summary-label">Final performance fee</span>
+                <span className="booking-summary-budget-value">
+                  ₹{discountedFeeNum.toLocaleString('en-IN')}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className={`booking-summary-row ${activeOffer ? '' : 'is-budget'}`}>
             <span className="booking-summary-label">Your budget</span>
-            <span className="booking-summary-budget-value">{budgetValue}</span>
+            <span className={activeOffer ? 'booking-summary-value' : 'booking-summary-budget-value'}>
+              {budgetValue}
+            </span>
           </div>
         </div>
       </div>

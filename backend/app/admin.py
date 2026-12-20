@@ -24,6 +24,7 @@ from .models import (
     ChatbotErrorLog,
     SupportTicket,
     SupportMessage,
+    ArtistOffer,
 )
 
 
@@ -243,6 +244,21 @@ class SupportMessageAdmin(admin.ModelAdmin):
     list_display = ("id", "ticket", "sender", "is_read", "created_at")
     list_filter = ("is_read", "created_at")
     search_fields = ("ticket__ticket_number", "sender__username", "message")
+
+
+@admin.register(ArtistOffer)
+class ArtistOfferAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "artist",
+        "discount_percentage",
+        "is_active",
+        "start_date",
+        "end_date",
+        "created_at",
+    )
+    list_filter = ("is_active", "start_date", "end_date", "created_at")
+    search_fields = ("artist__stage_name", "artist__user__username")
 
 
 

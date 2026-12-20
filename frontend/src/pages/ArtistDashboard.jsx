@@ -4,6 +4,7 @@ import Navbar from "../components/common/Navbar";
 import Footer from "../components/common/Footer";
 import ArtistSupportTab from "../components/artist/ArtistSupportTab";
 import ArtistCollaborationTab from "../components/artist/ArtistCollaborationTab";
+import ArtistOffersTab from "../components/artist/ArtistOffersTab";
 import ArtistLocationCoverageFields from "../components/artist/ArtistLocationCoverageFields";
 import {
   fetchArtistDashboard,
@@ -60,6 +61,7 @@ import {
   Image as ImageIcon,
   Video as VideoIcon,
   UploadCloud,
+  Tag,
 } from "lucide-react";
 import { extractVideoMetadataAndThumbnail } from "../utils/videoUtils";
 import "../css/CustomerDashboard.css";
@@ -1939,6 +1941,16 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
             >
               <Users className="artist-nav-icon" size={19} strokeWidth={2} />
               <span className="artist-nav-label">Collaborations</span>
+            </button>
+
+            {/* Offers & Discounts */}
+            <button
+              type="button"
+              className={`artist-nav-item ${activeTab === "offers" ? "active" : ""}`}
+              onClick={() => switchTab("offers")}
+            >
+              <Tag className="artist-nav-icon" size={19} strokeWidth={2} />
+              <span className="artist-nav-label">Offers &amp; Discounts</span>
             </button>
 
             {/* Spacing gap before secondary sections */}
@@ -5869,6 +5881,13 @@ function ArtistDashboard({ user, onLogout, navigate, onUserUpdate }) {
               navigate={navigate}
               onSwitchTab={switchTab}
             />
+          )}
+
+          {/* =================================================================
+              TAB: OFFERS & DISCOUNTS (PHASE 2)
+              ================================================================= */}
+          {activeTab === "offers" && (
+            <ArtistOffersTab artistProfile={data?.artist} />
           )}
         </main>
       </div>

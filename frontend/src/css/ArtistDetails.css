@@ -732,6 +732,47 @@
   margin-bottom: 6px;
 }
 
+.booking-fee-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.booking-fee-offer-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.booking-fee-original {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #9E9E9E;
+  text-decoration: line-through;
+}
+
+.booking-fee-discount-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background-color: rgba(255, 87, 34, 0.14);
+  border: 1px solid rgba(255, 87, 34, 0.35);
+  color: #FF5722;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.booking-fee-savings {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #4ADE80;
+}
+
 .booking-fee-note {
   color: #8E8E8E;
   font-size: 0.85rem;

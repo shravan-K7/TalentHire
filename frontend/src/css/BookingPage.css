@@ -1219,6 +1219,66 @@ select.booking-control option {
   font-size: 1.15rem;
 }
 
+.booking-artist-offer-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.booking-artist-offer-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.booking-artist-price-original {
+  color: #9AA1AD;
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-decoration: line-through;
+}
+
+.booking-discount-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background-color: rgba(255, 87, 34, 0.14);
+  border: 1px solid rgba(255, 87, 34, 0.35);
+  color: #FF5722;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.booking-summary-pricing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.booking-summary-strike {
+  color: #9AA1AD;
+  text-decoration: line-through;
+}
+
+.booking-summary-discount-text {
+  color: #FF5722;
+  font-weight: 700;
+}
+
+.booking-summary-savings {
+  color: #4ADE80;
+  font-weight: 600;
+}
+
 .booking-artist-travel-box {
   margin-top: 14px;
   background: rgba(255, 87, 34, 0.06);

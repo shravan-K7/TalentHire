@@ -67,10 +67,23 @@ export default function BookingConfirmationModal({
   const timeFormatted = format12Hour(formData.event_time);
   const dateTimeDisplay = [dateFormatted, timeFormatted].filter(Boolean).join(" • ") || "—";
 
+  const activeOffer =
+    currentArtist.active_offer && currentArtist.active_offer.status === "active"
+      ? currentArtist.active_offer
+      : null;
+  const originalFeeNum = activeOffer
+    ? Number(activeOffer.original_price || currentArtist.starting_price || 0)
+    : Number(currentArtist.starting_price || 0);
+  const discountedFeeNum = activeOffer
+    ? Number(activeOffer.discounted_price || originalFeeNum)
+    : originalFeeNum;
+  const discountAmountNum = activeOffer ? Number(activeOffer.discount_amount || 0) : 0;
+  const discountPctNum = activeOffer ? Number(activeOffer.discount_percentage || 0) : 0;
+
   const budgetDisplay = formData.budget
     ? `₹${Number(formData.budget).toLocaleString("en-IN")}`
-    : currentArtist.starting_price
-    ? `₹${Number(currentArtist.starting_price).toLocaleString("en-IN")}`
+    : discountedFeeNum > 0
+    ? `₹${discountedFeeNum.toLocaleString("en-IN")}`
     : "₹5,000";
 
   const venueDisplay = formData.venue_name || "Venue to be confirmed";
@@ -223,10 +236,44 @@ export default function BookingConfirmationModal({
                   </span>
                 </div>
 
-                <div className="bcm-item full-width">
-                  <span className="bcm-label">Agreed / Offer Price</span>
-                  <span className="bcm-value highlight-price">{budgetDisplay}</span>
-                </div>
+                {activeOffer ? (
+                  <div className="bcm-item full-width bcm-pricing-breakdown">
+                    <span className="bcm-label">Offer Pricing Breakdown</span>
+                    <div className="bcm-price-row">
+                      <span>Original artist fee</span>
+                      <span className="bcm-price-strike">
+                        ₹{originalFeeNum.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    <div className="bcm-price-row">
+                      <span>Applied discount</span>
+                      <span className="bcm-price-badge">
+                        {discountPctNum % 1 === 0 ? discountPctNum.toFixed(0) : discountPctNum}% OFF
+                      </span>
+                    </div>
+                    <div className="bcm-price-row">
+                      <span>Discount amount</span>
+                      <span className="bcm-price-savings">
+                        -₹{discountAmountNum.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    <div className="bcm-price-row bcm-price-row--final">
+                      <span>Final performance fee</span>
+                      <span className="bcm-value highlight-price">
+                        ₹{discountedFeeNum.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    <div className="bcm-price-row">
+                      <span>Your indicative budget</span>
+                      <span>{budgetDisplay}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bcm-item full-width">
+                    <span className="bcm-label">Performance Fee / Your Budget</span>
+                    <span className="bcm-value highlight-price">{budgetDisplay}</span>
+                  </div>
+                )}
 
                 {formData.additional_requirements && (
                   <div className="bcm-item full-width">
