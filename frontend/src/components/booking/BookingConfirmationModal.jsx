@@ -184,9 +184,9 @@ export default function BookingConfirmationModal({
                   <h3 className="bcm-artist-name">{stageName}</h3>
                   <div className="bcm-artist-cat">{category}</div>
                   <div className="bcm-artist-loc">{location}</div>
-                  <div className="bcm-artist-travel">
+                  {/* <div className="bcm-artist-travel">
                     ✈ Travel: {currentArtist.travel_availability_display || currentArtist.travel_availability || 'Across my state'}
-                  </div>
+                  </div> */}
                 </div>
               </div>
 
@@ -229,12 +229,12 @@ export default function BookingConfirmationModal({
                   <span className="bcm-value">{formData.customer_phone || "—"}</span>
                 </div>
 
-                <div className="bcm-item">
+                {/* <div className="bcm-item">
                   <span className="bcm-label">Travel Availability</span>
                   <span className="bcm-value highlight-travel">
                     {currentArtist.travel_availability_display || currentArtist.travel_availability || "Across my state"}
                   </span>
-                </div>
+                </div> */}
 
                 {activeOffer ? (
                   <div className="bcm-item full-width bcm-pricing-breakdown">
