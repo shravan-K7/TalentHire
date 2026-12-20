@@ -51,6 +51,7 @@ from .services.notification_service import (
     schedule_notification,
 )
 from .models import (
+    ArtistOffer,
     ArtistProfile,
     ArtistServiceDistrict,
     Category,
@@ -1199,7 +1200,17 @@ def _resolve_artist_featured_image(artist, request=None):
     return featured_image
 
 
-def serialize_artist_summary(artist, request=None, state_district_counts=None, is_favorited=False):
+_UNSET = object()
+
+
+def serialize_artist_summary(
+    artist,
+    request=None,
+    state_district_counts=None,
+    is_favorited=False,
+    active_offer=_UNSET,
+    now=None,
+):
     travel_map = {
         "city": "Within my city",
         "state": "Across my state",
@@ -1256,6 +1267,15 @@ def serialize_artist_summary(artist, request=None, state_district_counts=None, i
     if review_count is None:
         review_count = artist.reviews.count()
 
+    from .services.offer_service import build_public_offer_payload, get_artist_current_offer
+
+    current_time = now or timezone.now()
+    if active_offer is _UNSET:
+        resolved_offer = get_artist_current_offer(artist, now=current_time)
+    else:
+        resolved_offer = active_offer
+    public_offer = build_public_offer_payload(artist, offer=resolved_offer, now=current_time)
+
     return {
         "id": artist.id,
         "stage_name": artist.stage_name,
@@ -1263,6 +1283,9 @@ def serialize_artist_summary(artist, request=None, state_district_counts=None, i
         "category_name": artist.category.name if artist.category else "",
         "gender": artist.gender,
         "starting_price": str(artist.starting_price),
+        "discounted_price": public_offer["discounted_price"] if public_offer else None,
+        "has_active_offer": bool(public_offer),
+        "active_offer": public_offer,
         "max_performing_hours": float(artist.max_performing_hours)
         if artist.max_performing_hours is not None
         else None,
@@ -1689,6 +1712,9 @@ def artists_list_view(request):
     page_param = request.GET.get("page")
     page_size_param = request.GET.get("page_size")
 
+    from .services.offer_service import get_active_offers_map
+
+    now_offers = timezone.now()
     if page_param or page_size_param:
         try:
             page = max(1, int(page_param or 1))
@@ -1701,28 +1727,35 @@ def artists_list_view(request):
 
         start = (page - 1) * page_size
         end = start + page_size
-        paged_qs = qs[start:end]
+        page_artists = list(qs[start:end])
+        active_offers_map = get_active_offers_map([a.id for a in page_artists], now=now_offers)
         artists = [
             serialize_artist_summary(
                 a,
                 request,
                 state_district_counts=state_district_counts,
                 is_favorited=(a.id in favorited_artist_ids),
+                active_offer=active_offers_map.get(a.id),
+                now=now_offers,
             )
-            for a in paged_qs
+            for a in page_artists
         ]
         has_more = end < total_count
     else:
         page = 1
         page_size = total_count
+        all_artists = list(qs)
+        active_offers_map = get_active_offers_map([a.id for a in all_artists], now=now_offers)
         artists = [
             serialize_artist_summary(
                 a,
                 request,
                 state_district_counts=state_district_counts,
                 is_favorited=(a.id in favorited_artist_ids),
+                active_offer=active_offers_map.get(a.id),
+                now=now_offers,
             )
-            for a in qs
+            for a in all_artists
         ]
         has_more = False
 
@@ -2726,7 +2759,7 @@ def create_booking_view(request):
                 {"error": "Expected audience size must be a valid integer."}, status=400
             )
 
-    # Customer's indicative budget (not the final booking price)
+    # Customer's indicative budget (validated against authoritative offer-adjusted floor after locking ArtistProfile)
     budget_val = None
     customer_budget = data.get("customer_budget", agreed_price)
     if customer_budget is not None and str(customer_budget).strip() != "":
@@ -2735,16 +2768,9 @@ def create_booking_view(request):
                 Decimal("0.01"),
                 rounding=ROUND_HALF_UP,
             )
-            if budget_val < Decimal("0.00"):
+            if not budget_val.is_finite() or budget_val < Decimal("0.00"):
                 return JsonResponse(
                     {"error": "Budget cannot be negative."},
-                    status=400,
-                )
-            if artist.starting_price is not None and budget_val < artist.starting_price:
-                return JsonResponse(
-                    {
-                        "error": f"Budget cannot be less than the artist's starting price (₹{artist.starting_price})."
-                    },
                     status=400,
                 )
         except (ValueError, TypeError, ArithmeticError):
@@ -2755,9 +2781,25 @@ def create_booking_view(request):
 
     local_event_date = timezone.localtime(combined_dt, timezone=kolkata_tz).date()
 
+    from .services.offer_service import get_artist_pricing_summary
+
     with transaction.atomic():
         # Consistent lock acquisition order: lock ArtistProfile row first
         artist_locked = ArtistProfile.objects.select_for_update().get(id=artist.id)
+
+        # Authoritative offer & discount calculation under ArtistProfile lock
+        # Ignores any client-supplied discounted_price, discount_percentage, or discount_amount.
+        pricing_summary = get_artist_pricing_summary(artist_locked, now=timezone.now())
+        effective_price = pricing_summary["discounted_price"]
+
+        if budget_val is not None and effective_price is not None and budget_val < effective_price:
+            label = "discounted performance fee" if pricing_summary["has_active_offer"] else "starting price"
+            return JsonResponse(
+                {
+                    "error": f"Budget cannot be less than the artist's {label} (₹{effective_price})."
+                },
+                status=400,
+            )
 
         # 1. Reconcile any expired reservations for this artist so dates are released accurately
         try:
@@ -2824,7 +2866,11 @@ def create_booking_view(request):
                 expected_audience_size=audience_val,
                 message=message_text,
                 customer_budget=budget_val,
-                agreed_price=None,
+                original_price=pricing_summary["original_price"],
+                discount_percentage=pricing_summary["discount_percentage"],
+                discount_amount=pricing_summary["discount_amount"],
+                applied_offer=pricing_summary["offer"],
+                agreed_price=effective_price,
                 status=Booking.Status.PENDING,
             )
         except IntegrityError:
@@ -2902,6 +2948,11 @@ def create_booking_view(request):
             "longitude": str(booking.longitude) if booking.longitude is not None else None,
             "google_maps_url": booking.google_maps_url,
             "location_instructions": booking.location_instructions,
+            "original_price": str(booking.original_price) if booking.original_price is not None else None,
+            "discount_percentage": str(booking.discount_percentage),
+            "discount_amount": str(booking.discount_amount),
+            "agreed_price": str(booking.agreed_price) if booking.agreed_price is not None else None,
+            "has_active_offer": booking.discount_percentage > Decimal("0.00"),
         },
         status=201,
     )
@@ -5304,38 +5355,23 @@ def artist_respond_booking_view(request, booking_id):
     final_price = data.get("final_price")
 
     if action == "accept":
-        # Artist must provide the final confirmed price
-        if final_price is None or str(final_price).strip() == "":
-            return JsonResponse(
-                {"error": "Please enter the final booking price."},
-                status=400,
-            )
-
-        try:
-            confirmed_price = Decimal(str(final_price)).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_UP,
-            )
-            if not confirmed_price.is_finite() or confirmed_price <= Decimal("0.00"):
+        provided_price = None
+        if final_price is not None and str(final_price).strip() != "":
+            try:
+                provided_price = Decimal(str(final_price)).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+                if not provided_price.is_finite() or provided_price <= Decimal("0.00"):
+                    return JsonResponse(
+                        {"error": "Final booking price must be greater than zero."},
+                        status=400,
+                    )
+            except (ValueError, TypeError, ArithmeticError):
                 return JsonResponse(
-                    {"error": "Final booking price must be greater than zero."},
+                    {"error": "Please enter a valid booking price."},
                     status=400,
                 )
-        except (ValueError, TypeError, ArithmeticError):
-            return JsonResponse(
-                {"error": "Please enter a valid booking price."},
-                status=400,
-            )
-
-        # Calculate TalentHire's 8% commission and artist's 92% share
-        commission = (confirmed_price * Decimal("8.00") / Decimal("100")).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP,
-        )
-        artist_share = (confirmed_price - commission).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP,
-        )
 
         kolkata_tz = ZoneInfo("Asia/Kolkata")
 
@@ -5369,6 +5405,23 @@ def artist_respond_booking_view(request, booking_id):
                     {"error": "This booking request has already been processed.", "success": False},
                     status=400,
                 )
+
+            # Resolve authoritative confirmed price without ever re-applying a discount
+            if provided_price is not None:
+                confirmed_price = provided_price
+            elif booking_locked.agreed_price is not None and booking_locked.agreed_price > Decimal("0.00"):
+                confirmed_price = Decimal(str(booking_locked.agreed_price)).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+            else:
+                return JsonResponse(
+                    {"error": "Please enter the final booking price."},
+                    status=400,
+                )
+
+            # Calculate TalentHire's 8% commission and artist's 92% share on the final price
+            confirmed_price, commission, artist_share = calculate_commission(confirmed_price)
 
             # Check whether another booking or manual block occupies this date
             local_event_date = timezone.localtime(
@@ -12518,6 +12571,321 @@ def my_contact_submissions_view(request):
         for m in qs
     ]
     return JsonResponse({"submissions": submissions, "count": len(submissions)})
+
+
+# ---------------------------------------------------------------------------
+# Artist Offers & Discounts (Phase 1: Backend & Database Implementation)
+# ---------------------------------------------------------------------------
+
+
+def _require_artist_user(request):
+    """Return (artist_profile, None) or (None, JsonResponse error)."""
+    if not request.user.is_authenticated:
+        return None, JsonResponse({"error": "Authentication required."}, status=401)
+    artist = getattr(request.user, "artist_profile", None)
+    if not artist:
+        return None, JsonResponse(
+            {"error": "Performing artist profile required."},
+            status=403,
+        )
+    return artist, None
+
+
+@csrf_protect
+@require_http_methods(["GET", "POST"])
+def artist_offers_view(request):
+    """
+    GET:  List all offers for the authenticated artist along with active/scheduled summary.
+    POST: Create a new offer for the authenticated artist (enforces one active/scheduled offer).
+    """
+    artist, err = _require_artist_user(request)
+    if err:
+        return err
+
+    from .services.offer_service import (
+        OfferValidationError,
+        get_artist_active_or_scheduled_offer,
+        get_artist_current_offer,
+        parse_discount_percentage,
+        parse_offer_datetime,
+        serialize_offer,
+        validate_offer_window,
+    )
+
+    now = timezone.now()
+
+    if request.method == "GET":
+        offers_qs = ArtistOffer.objects.filter(artist=artist).select_related("artist").order_by("-created_at", "-id")
+        offers = [serialize_offer(offer, now=now) for offer in offers_qs]
+        active_or_scheduled = get_artist_active_or_scheduled_offer(artist, now=now)
+        current_offer = get_artist_current_offer(artist, now=now)
+        return JsonResponse({
+            "offers": offers,
+            "current_offer": serialize_offer(current_offer, now=now) if current_offer else None,
+            "active_or_scheduled_offer": (
+                serialize_offer(active_or_scheduled, now=now) if active_or_scheduled else None
+            ),
+        })
+
+    # POST: Create offer
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        return JsonResponse({"error": "Invalid request body."}, status=400)
+
+    if not isinstance(data, dict):
+        return JsonResponse({"error": "Invalid request body."}, status=400)
+
+    try:
+        discount_percentage = parse_discount_percentage(data.get("discount_percentage"))
+        start_date = parse_offer_datetime(
+            data.get("start_date"),
+            is_end=False,
+            field_name="start_date",
+        )
+        end_date = parse_offer_datetime(
+            data.get("end_date"),
+            is_end=True,
+            field_name="end_date",
+        )
+        raw_is_active = data.get("is_active", True)
+        if not isinstance(raw_is_active, bool):
+            raise OfferValidationError(
+                "is_active must be a boolean.",
+                status_code=400,
+                field="is_active",
+            )
+        is_active = raw_is_active
+        validate_offer_window(start_date, end_date, is_active=is_active, now=now)
+    except OfferValidationError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status_code)
+
+    with transaction.atomic():
+        artist_locked = ArtistProfile.objects.select_for_update().get(id=artist.id)
+        if is_active:
+            existing = get_artist_active_or_scheduled_offer(artist_locked, now=now)
+            if existing is not None:
+                return JsonResponse(
+                    {
+                        "error": (
+                            "You already have an active or scheduled offer. "
+                            "Please deactivate or update it before creating another."
+                        ),
+                        "existing_offer_id": existing.id,
+                    },
+                    status=409,
+                )
+
+        offer = ArtistOffer(
+            artist=artist_locked,
+            discount_percentage=discount_percentage,
+            start_date=start_date,
+            end_date=end_date,
+            is_active=is_active,
+        )
+        try:
+            offer.full_clean()
+        except ValidationError as exc:
+            first_msg = exc.messages[0] if exc.messages else "Invalid offer data."
+            return JsonResponse({"error": first_msg}, status=400)
+        offer.save()
+
+    return JsonResponse({"offer": serialize_offer(offer, now=now)}, status=201)
+
+
+@csrf_protect
+@require_http_methods(["GET", "PUT", "PATCH"])
+def artist_offer_detail_view(request, offer_id):
+    """
+    GET:       Retrieve a single offer owned by the authenticated artist.
+    PUT/PATCH: Update an offer owned by the authenticated artist.
+    """
+    artist, err = _require_artist_user(request)
+    if err:
+        return err
+
+    from .services.offer_service import (
+        OfferValidationError,
+        get_artist_active_or_scheduled_offer,
+        parse_discount_percentage,
+        parse_offer_datetime,
+        serialize_offer,
+        validate_offer_window,
+    )
+
+    now = timezone.now()
+
+    if request.method == "GET":
+        offer = ArtistOffer.objects.filter(id=offer_id, artist=artist).select_related("artist").first()
+        if not offer:
+            return JsonResponse({"error": "Offer not found."}, status=404)
+        return JsonResponse({"offer": serialize_offer(offer, now=now)})
+
+    # PUT / PATCH: Update offer
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        return JsonResponse({"error": "Invalid request body."}, status=400)
+
+    if not isinstance(data, dict):
+        return JsonResponse({"error": "Invalid request body."}, status=400)
+
+    with transaction.atomic():
+        artist_locked = ArtistProfile.objects.select_for_update().get(id=artist.id)
+        offer = (
+            ArtistOffer.objects.select_for_update()
+            .select_related("artist")
+            .filter(id=offer_id, artist=artist_locked)
+            .first()
+        )
+        if not offer:
+            return JsonResponse({"error": "Offer not found."}, status=404)
+
+        try:
+            new_discount = (
+                parse_discount_percentage(data["discount_percentage"])
+                if "discount_percentage" in data
+                else offer.discount_percentage
+            )
+            new_start = (
+                parse_offer_datetime(data["start_date"], is_end=False, field_name="start_date")
+                if "start_date" in data
+                else offer.start_date
+            )
+            new_end = (
+                parse_offer_datetime(data["end_date"], is_end=True, field_name="end_date")
+                if "end_date" in data
+                else offer.end_date
+            )
+            if "is_active" in data:
+                if not isinstance(data["is_active"], bool):
+                    raise OfferValidationError(
+                        "is_active must be a boolean.",
+                        status_code=400,
+                        field="is_active",
+                    )
+                new_is_active = data["is_active"]
+            else:
+                new_is_active = offer.is_active
+
+            validate_offer_window(new_start, new_end, is_active=new_is_active, now=now)
+        except OfferValidationError as exc:
+            return JsonResponse({"error": exc.message}, status=exc.status_code)
+
+        if new_is_active:
+            existing = get_artist_active_or_scheduled_offer(
+                artist_locked,
+                now=now,
+                exclude_pk=offer.id,
+            )
+            if existing is not None:
+                return JsonResponse(
+                    {
+                        "error": (
+                            "You already have an active or scheduled offer. "
+                            "Please deactivate it before activating this offer."
+                        ),
+                        "existing_offer_id": existing.id,
+                    },
+                    status=409,
+                )
+
+        offer.discount_percentage = new_discount
+        offer.start_date = new_start
+        offer.end_date = new_end
+        offer.is_active = new_is_active
+        try:
+            offer.full_clean()
+        except ValidationError as exc:
+            first_msg = exc.messages[0] if exc.messages else "Invalid offer data."
+            return JsonResponse({"error": first_msg}, status=400)
+        offer.save()
+
+    return JsonResponse({"offer": serialize_offer(offer, now=now)})
+
+
+@csrf_protect
+@require_POST
+def artist_offer_toggle_view(request, offer_id):
+    """
+    Activate or deactivate an offer owned by the authenticated artist.
+    Accepts optional JSON body {"is_active": true|false}; toggles when omitted.
+    """
+    artist, err = _require_artist_user(request)
+    if err:
+        return err
+
+    from .services.offer_service import (
+        OfferValidationError,
+        get_artist_active_or_scheduled_offer,
+        serialize_offer,
+        validate_offer_window,
+    )
+
+    desired_state = None
+    if request.body and request.body.strip() and request.content_type == "application/json":
+        try:
+            data = json.loads(request.body)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+            return JsonResponse({"error": "Invalid request body."}, status=400)
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Invalid request body."}, status=400)
+        if "is_active" in data:
+            if not isinstance(data["is_active"], bool):
+                return JsonResponse({"error": "is_active must be a boolean."}, status=400)
+            desired_state = data["is_active"]
+
+    now = timezone.now()
+    with transaction.atomic():
+        artist_locked = ArtistProfile.objects.select_for_update().get(id=artist.id)
+        offer = (
+            ArtistOffer.objects.select_for_update()
+            .select_related("artist")
+            .filter(id=offer_id, artist=artist_locked)
+            .first()
+        )
+        if not offer:
+            return JsonResponse({"error": "Offer not found."}, status=404)
+
+        target_active = (not offer.is_active) if desired_state is None else desired_state
+
+        if target_active:
+            try:
+                validate_offer_window(
+                    offer.start_date,
+                    offer.end_date,
+                    is_active=True,
+                    now=now,
+                )
+            except OfferValidationError as exc:
+                return JsonResponse({"error": exc.message}, status=exc.status_code)
+
+            existing = get_artist_active_or_scheduled_offer(
+                artist_locked,
+                now=now,
+                exclude_pk=offer.id,
+            )
+            if existing is not None:
+                return JsonResponse(
+                    {
+                        "error": (
+                            "You already have an active or scheduled offer. "
+                            "Please deactivate it before activating this offer."
+                        ),
+                        "existing_offer_id": existing.id,
+                    },
+                    status=409,
+                )
+
+        offer.is_active = target_active
+        try:
+            offer.full_clean()
+        except ValidationError as exc:
+            first_msg = exc.messages[0] if exc.messages else "Invalid offer data."
+            return JsonResponse({"error": first_msg}, status=400)
+        offer.save(update_fields=["is_active", "updated_at"])
+
+    return JsonResponse({"offer": serialize_offer(offer, now=now)})
 
 
 

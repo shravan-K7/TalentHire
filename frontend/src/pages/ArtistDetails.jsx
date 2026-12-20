@@ -925,10 +925,41 @@ function ArtistDetails({ artistId, user, onLogout, navigate }) {
               {/* Right Column: Sticky Booking Panel */}
               <aside className="artist-col-right" aria-label="Book performer panel">
                 <div className="artist-booking-widget">
-                  <div className="booking-fee-label">Starting fee per event</div>
-                  <div className="booking-fee-price">
-                    ₹{Number(artist.starting_price || 5000).toLocaleString('en-IN')}
-                  </div>
+                  <div className="booking-fee-label">Performance fee</div>
+                  {artist.active_offer && artist.active_offer.status === 'active' ? (() => {
+                    const offer = artist.active_offer;
+                    const pct = Number(offer.discount_percentage);
+                    const pctLabel = Number.isFinite(pct)
+                      ? `${pct % 1 === 0 ? pct.toFixed(0) : pct}% OFF`
+                      : '';
+                    const originalFee = Number(offer.original_price || artist.starting_price || 0);
+                    const discountedFee = Number(offer.discounted_price || artist.starting_price || 0);
+                    const savedFee = Number(offer.discount_amount || 0);
+                    return (
+                      <div className="booking-fee-offer">
+                        <div className="booking-fee-offer-meta">
+                          <span className="booking-fee-original">
+                            ₹{originalFee.toLocaleString('en-IN')}
+                          </span>
+                          {pctLabel && (
+                            <span className="booking-fee-discount-badge">{pctLabel}</span>
+                          )}
+                        </div>
+                        <div className="booking-fee-price">
+                          ₹{discountedFee.toLocaleString('en-IN')}
+                        </div>
+                        {savedFee > 0 && (
+                          <div className="booking-fee-savings">
+                            You save ₹{savedFee.toLocaleString('en-IN')}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })() : (
+                    <div className="booking-fee-price">
+                      ₹{Number(artist.starting_price || 5000).toLocaleString('en-IN')}
+                    </div>
+                  )}
                   <div className="booking-fee-note">
                     Final quote depends on duration and location.
                   </div>

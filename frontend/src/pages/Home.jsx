@@ -318,6 +318,7 @@ function Home({ user, onLogout, navigate }) {
               category_name: a.category_name || 'Performer',
               location: a.location || 'India',
               starting_price: Number(a.starting_price || 25000).toLocaleString('en-IN'),
+              active_offer: a.active_offer && a.active_offer.status === 'active' ? a.active_offer : null,
               rating: a.avg_rating ? Number(a.avg_rating).toFixed(1) : '4.9',
               image:
                 a.featured_image ||
@@ -715,7 +716,23 @@ function Home({ user, onLogout, navigate }) {
                   <p className="featured-artist-location">{artist.location}</p>
 
                   <div className="featured-artist-meta-row">
-                    <span className="featured-artist-price">From ₹{artist.starting_price}</span>
+                    {artist.active_offer ? (
+                      <span className="featured-artist-price" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ textDecoration: 'line-through', color: '#9E9E9E', fontSize: '0.82rem', fontWeight: 500 }}>
+                          ₹{Number(artist.active_offer.original_price).toLocaleString('en-IN')}
+                        </span>
+                        <span style={{ color: '#FF5722', fontWeight: 700 }}>
+                          ₹{Number(artist.active_offer.discounted_price).toLocaleString('en-IN')}
+                        </span>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#FF5722', backgroundColor: 'rgba(255, 87, 34, 0.14)', border: '1px solid rgba(255, 87, 34, 0.35)', borderRadius: '4px', padding: '1px 5px' }}>
+                          {Number(artist.active_offer.discount_percentage) % 1 === 0
+                            ? Number(artist.active_offer.discount_percentage).toFixed(0)
+                            : artist.active_offer.discount_percentage}% OFF
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="featured-artist-price">From ₹{artist.starting_price}</span>
+                    )}
                     <span className="featured-artist-rating">
                       <span className="rating-star">★</span> {artist.rating}
                     </span>

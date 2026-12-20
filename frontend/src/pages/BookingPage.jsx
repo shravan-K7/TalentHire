@@ -162,11 +162,20 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
         if (isMounted) {
           setArtist(data);
           loadAvailability(currentMonthRef.current, data.id);
-          setFormData((prev) => ({
-            ...prev,
-            budget: prev.budget || (data.starting_price ? String(parseInt(data.starting_price, 10)) : ''),
-            customer_phone: prev.customer_phone || user?.phone || user?.customer_profile?.phone || '',
-          }));
+          setFormData((prev) => {
+            const activeOffer =
+              data.active_offer && data.active_offer.status === 'active'
+                ? data.active_offer
+                : null;
+            const defaultFee = activeOffer
+              ? activeOffer.discounted_price
+              : data.starting_price;
+            return {
+              ...prev,
+              budget: prev.budget || (defaultFee ? String(parseInt(defaultFee, 10)) : ''),
+              customer_phone: prev.customer_phone || user?.phone || user?.customer_profile?.phone || '',
+            };
+          });
         }
       } catch {
         if (isMounted) {
@@ -199,9 +208,16 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
       return 'Budget cannot be negative.';
     }
 
-    const minimum = Number(artist?.starting_price || 0);
+    const activeOffer =
+      artist?.active_offer && artist.active_offer.status === 'active'
+        ? artist.active_offer
+        : null;
+    const minimum = activeOffer
+      ? Number(activeOffer.discounted_price || 0)
+      : Number(artist?.starting_price || 0);
     if (minimum > 0 && budget < minimum) {
-      return `Budget cannot be less than the artist's starting price (₹${minimum.toLocaleString('en-IN')}).`;
+      const label = activeOffer ? 'discounted performance fee' : 'starting price';
+      return `Budget cannot be less than the artist's ${label} (₹${minimum.toLocaleString('en-IN')}).`;
     }
 
     return '';
@@ -360,11 +376,18 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
         pointOutField('budget', 'Budget cannot be negative.');
         return;
       }
-      const minPrice = Number(artist?.starting_price || 0);
+      const activeOffer =
+        artist?.active_offer && artist.active_offer.status === 'active'
+          ? artist.active_offer
+          : null;
+      const minPrice = activeOffer
+        ? Number(activeOffer.discounted_price || 0)
+        : Number(artist?.starting_price || 0);
       if (minPrice > 0 && budNum < minPrice) {
+        const label = activeOffer ? 'discounted performance fee' : 'starting price';
         pointOutField(
           'budget',
-          `Budget cannot be less than the artist's starting price (₹${minPrice.toLocaleString('en-IN')}).`
+          `Budget cannot be less than the artist's ${label} (₹${minPrice.toLocaleString('en-IN')}).`
         );
         return;
       }
@@ -440,7 +463,8 @@ export default function BookingPage({ artistId = '4', user, onLogout, navigate, 
         phone: formData.customer_phone.trim(),
         performance_duration: formData.performance_duration.trim(),
         expected_audience_size: Number(formData.expected_audience_size),
-        agreed_price: formData.budget ? Number(formData.budget) : (artist?.starting_price || 5000),
+        // Only send customer's indicative budget; backend calculates authoritative offer discount & agreed price.
+        customer_budget: formData.budget ? Number(formData.budget) : null,
         message: formData.additional_requirements.trim(),
       };
 

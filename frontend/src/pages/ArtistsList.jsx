@@ -939,6 +939,15 @@ function ArtistsList({ user, onLogout, navigate }) {
 
                 const priceNum = Number(artist.starting_price);
                 const hasValidPrice = Number.isFinite(priceNum) && priceNum > 0;
+                const activeOffer =
+                  artist.active_offer && artist.active_offer.status === 'active'
+                    ? artist.active_offer
+                    : null;
+                const discountPctNum = activeOffer ? Number(activeOffer.discount_percentage) : 0;
+                const discountPctLabel =
+                  activeOffer && Number.isFinite(discountPctNum)
+                    ? `${discountPctNum % 1 === 0 ? discountPctNum.toFixed(0) : discountPctNum}% OFF`
+                    : '';
                 const descriptionText =
                   (artist.bio || artist.additional_information || '').trim() ||
                   'Available for weddings, corporate events, and live stage performances.';
@@ -1046,12 +1055,26 @@ function ArtistsList({ user, onLogout, navigate }) {
                         </div>
                       </div>
 
-                      {/* D. Starting Price */}
+                      {/* D. Performance Fee */}
                       <div className="card-price-block">
-                        <span className="card-price-caption">Starting from</span>
-                        <span className="card-price-value">
-                          {hasValidPrice ? `₹${formatPrice(artist.starting_price)}` : 'Price on request'}
-                        </span>
+                        <span className="card-price-caption">Performance fee</span>
+                        {hasValidPrice && activeOffer ? (
+                          <div className="card-price-offer">
+                            <div className="card-price-offer-top">
+                              <span className="card-price-original">
+                                ₹{formatPrice(activeOffer.original_price || artist.starting_price)}
+                              </span>
+                              <span className="card-discount-badge">{discountPctLabel}</span>
+                            </div>
+                            <span className="card-price-value card-price-value--discounted">
+                              ₹{formatPrice(activeOffer.discounted_price)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="card-price-value">
+                            {hasValidPrice ? `₹${formatPrice(artist.starting_price)}` : 'Price on request'}
+                          </span>
+                        )}
                       </div>
 
                       {/* E. Artist Description */}

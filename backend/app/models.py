@@ -360,6 +360,33 @@ class Booking(models.Model):
         blank=True,
         help_text="Indicative budget submitted by the customer",
     )
+    original_price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Snapshot of artist starting_price at booking creation.",
+    )
+    discount_percentage = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Snapshot of applied offer discount percentage at booking creation.",
+    )
+    discount_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Snapshot of calculated discount amount at booking creation.",
+    )
+    applied_offer = models.ForeignKey(
+        "ArtistOffer",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bookings",
+        help_text="Reference to the ArtistOffer applied at booking creation (historical values live in snapshot fields).",
+    )
     agreed_price = models.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -1901,6 +1928,139 @@ class AccountDeactivationRequest(models.Model):
     def __str__(self):
         label = self.username_snapshot or f"User #{self.user_id}"
         return f"DeactivationRequest #{self.id} - {label} ({self.get_status_display()})"
+
+
+class ArtistOffer(models.Model):
+    """
+    Percentage-based promotional offer configured by an artist with flexible
+    validity periods. Does not alter ArtistProfile.starting_price.
+    """
+
+    class OfferStatus(models.TextChoices):
+        ACTIVE = "active", "Active"
+        SCHEDULED = "scheduled", "Scheduled"
+        EXPIRED = "expired", "Expired"
+        INACTIVE = "inactive", "Inactive"
+
+    artist = models.ForeignKey(
+        ArtistProfile,
+        on_delete=models.CASCADE,
+        related_name="offers",
+    )
+    discount_percentage = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        help_text="Percentage discount between 0.01 and 99.99.",
+    )
+    is_active = models.BooleanField(
+        default=True,
+        db_index=True,
+        help_text="Controls whether the offer is enabled. Expired offers are still treated as expired automatically.",
+    )
+    start_date = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Optional start timestamp. When omitted, the offer starts immediately upon activation.",
+    )
+    end_date = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Optional expiry timestamp. When omitted, the offer has no expiry.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(discount_percentage__gt=Decimal("0.00"))
+                & models.Q(discount_percentage__lt=Decimal("100.00")),
+                name="artist_offer_discount_pct_between_0_and_100",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(start_date__isnull=True)
+                | models.Q(end_date__isnull=True)
+                | models.Q(end_date__gt=models.F("start_date")),
+                name="artist_offer_end_date_after_start_date",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["artist", "is_active", "end_date"]),
+        ]
+
+    def get_status(self, now=None):
+        """Return computed lifecycle status: inactive, expired, scheduled, or active."""
+        current = now or timezone.now()
+        if not self.is_active:
+            return self.OfferStatus.INACTIVE
+        if self.end_date is not None and current > self.end_date:
+            return self.OfferStatus.EXPIRED
+        if self.start_date is not None and current < self.start_date:
+            return self.OfferStatus.SCHEDULED
+        return self.OfferStatus.ACTIVE
+
+    @property
+    def status(self):
+        return self.get_status()
+
+    def is_expired(self, now=None):
+        current = now or timezone.now()
+        return self.end_date is not None and current > self.end_date
+
+    def is_scheduled(self, now=None):
+        return self.get_status(now) == self.OfferStatus.SCHEDULED
+
+    def is_currently_active(self, now=None):
+        return self.get_status(now) == self.OfferStatus.ACTIVE
+
+    def clean(self):
+        super().clean()
+        errors = {}
+
+        if self.discount_percentage is None:
+            errors["discount_percentage"] = "Discount percentage is required."
+        else:
+            if (
+                self.discount_percentage <= Decimal("0")
+                or self.discount_percentage >= Decimal("100")
+            ):
+                errors["discount_percentage"] = (
+                    "Discount percentage must be greater than 0 and less than 100."
+                )
+
+        if self.start_date and self.end_date and self.end_date <= self.start_date:
+            errors["end_date"] = "End date must be after start date."
+
+        now = timezone.now()
+        if self.is_active and self.end_date is not None and self.end_date <= now:
+            errors["end_date"] = "Cannot activate an offer whose end date is in the past."
+
+        if errors:
+            raise ValidationError(errors)
+
+        if self.is_active and self.artist_id:
+            conflict_qs = (
+                ArtistOffer.objects.filter(
+                    artist_id=self.artist_id,
+                    is_active=True,
+                )
+                .exclude(pk=self.pk)
+                .filter(
+                    models.Q(end_date__isnull=True)
+                    | models.Q(end_date__gte=now)
+                )
+            )
+            if conflict_qs.exists():
+                raise ValidationError(
+                    "Artist already has an active or scheduled offer. "
+                    "Deactivate or update the existing offer before creating or activating another."
+                )
+
+    def __str__(self):
+        return f"{self.artist.stage_name} - {self.discount_percentage}% ({self.status})"
 
 
 
