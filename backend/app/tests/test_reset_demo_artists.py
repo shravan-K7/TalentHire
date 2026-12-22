@@ -11,7 +11,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from app.management.commands.reset_demo_artists import TARGET_ARTIST_USERNAMES
-from app.management.commands.seed_demo_accounts import EXPECTED_CATEGORIES
+from app.management.commands.seed_demo_accounts import DEMO_ARTISTS, EXPECTED_CATEGORIES
 from app.models import (
     ArtistAvailability,
     ArtistProfile,
@@ -66,6 +66,24 @@ class ResetDemoArtistsCommandTests(TestCase):
             d_obj, _ = District.objects.get_or_create(state=self.kerala, name=d_name)
             for c_name in c_list:
                 City.objects.get_or_create(district=d_obj, state=self.kerala, name=c_name)
+
+        # Create 5 customers (seed_demo_accounts v2 preserves existing customers instead of creating them)
+        for i in range(1, 6):
+            cu = User.objects.create_user(
+                username=f"demo_cust_{i}",
+                email=f"cust{i}@demo.talenthire.in",
+                password="CustPassword123!",
+                first_name=f"Cust{i}",
+                last_name="Demo",
+            )
+            CustomerProfile.objects.create(
+                user=cu,
+                phone=f"+91 00000 0020{i}",
+                location="Kochi, Kerala",
+            )
+
+        # Load full India location master data required by seed_demo_accounts (isolated to test DB)
+        call_command("seed_indian_locations", stdout=StringIO())
 
         with patch.dict(os.environ, {"TALENTHIRE_DEMO_PASSWORD": "TestSeedDemo!2026"}):
             call_command("seed_demo_accounts", "--confirm", stdout=StringIO())
@@ -147,3 +165,37 @@ class ResetDemoArtistsCommandTests(TestCase):
         # Exclusive media removed, backup created
         self.assertFalse(storage.exists(avatar_name))
         self.assertTrue(any(fn.endswith(".json") for fn in os.listdir(self.backup_dir)))
+
+    def test_target_usernames_match_v2_seeder_and_preserve_unrelated_artist(self):
+        seeded_usernames = [a["username"] for a in DEMO_ARTISTS]
+        self.assertEqual(len(TARGET_ARTIST_USERNAMES), 18)
+        self.assertEqual(set(TARGET_ARTIST_USERNAMES), set(seeded_usernames))
+
+        unrelated_user = User.objects.create_user(
+            username="real_artist_keep",
+            email="real_artist@example.com",
+            password="RealPassword123!",
+        )
+        unrelated_artist = ArtistProfile.objects.create(
+            user=unrelated_user,
+            category=Category.objects.get(id=1),
+            stage_name="Real Performer",
+            location="Kochi",
+            starting_price=Decimal("15000.00"),
+            is_verified=True,
+            is_active=True,
+        )
+
+        out = StringIO()
+        with override_settings(MEDIA_ROOT=self.media_dir):
+            call_command(
+                "reset_demo_artists",
+                "--confirm",
+                f"--backup-dir={self.backup_dir}",
+                stdout=out,
+            )
+
+        self.assertEqual(User.objects.filter(username__in=TARGET_ARTIST_USERNAMES).count(), 0)
+        self.assertTrue(User.objects.filter(id=unrelated_user.id).exists())
+        self.assertTrue(ArtistProfile.objects.filter(id=unrelated_artist.id).exists())
+        self.assertEqual(ArtistProfile.objects.count(), 1)

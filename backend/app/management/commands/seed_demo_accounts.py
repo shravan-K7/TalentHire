@@ -35,6 +35,20 @@ REQUIRED_CATEGORY_NAMES = [
     "Folk Singer",
 ]
 
+# Static expected categories mapping for reset command tests (no DB query at import time).
+# IDs 1, 2, 3, 5, 6 align with migration 0005_seed_categories (leaving id=4 "Orchestra & Instrumental" intact).
+EXPECTED_CATEGORIES = {
+    1: "Singers & Vocalists",
+    2: "Dance Groups",
+    3: "Live DJs & Producers",
+    5: "Anchors & Emcees",
+    6: "Live Bands & Ensembles",
+    9: "Orchestra Groups",
+    10: "Magician",
+    11: "Instrumentalist",
+    12: "Folk Singer",
+}
+
 # Each artist's `service_coverage` maps state_name -> "__ALL__" or list[district_name]
 DEMO_ARTISTS = [
     # --- KERALA (5): 1 DJ, 1 singer, 1 dance group, 1 live band, 1 folk singer ---
