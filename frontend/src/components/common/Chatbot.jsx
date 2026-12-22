@@ -15,7 +15,7 @@ async function readJsonResponse(response) {
 }
 
 const ALLOWED_INTERNAL_LINK_RE =
-  /^\/(?:|artists(?:\/\d+)?|teams\/\d+|customer-dashboard|artist-dashboard|artist-register|about|login|register)(?:\?[^\s)]*)?$/;
+  /^\/(?:|artists(?:\/\d+)?|book-artist\/\d+|teams\/\d+|customer-dashboard|artist-dashboard|artist-register|about|contact|login|register)(?:\?[^\s)]*)?$/;
 
 function isSafeInternalRoute(path) {
   return typeof path === "string" && ALLOWED_INTERNAL_LINK_RE.test(path.trim());
@@ -171,25 +171,25 @@ const ROLE_CONFIG = {
   customer: {
     subtitle: "Holiday Event Concierge · Customer AI",
     welcome:
-      "Season's greetings! I'm the TalentHire AI Assistant. Looking to book live singers, DJs, bands, or teams for a Christmas or New Year celebration? Ask me about artist discovery, service districts, bookings, Razorpay payments, or refunds.",
+      "Season's greetings! I'm the TalentHire AI Assistant. Looking to book live singers, DJs, bands, or teams for a Christmas or New Year celebration? Ask me about active discounts, upcoming performances, artist reviews, bookings, rescheduling, payments, or refunds.",
     suggestions: [
-      "Find singers or DJs for a Christmas or New Year's Eve party",
-      "How do I navigate TalentHire?",
-      "Find DJs available in Kannur",
+      "Which artists have discounts right now?",
+      "Show upcoming performances on TalentHire",
       "Show my upcoming bookings",
-      "Check my payment status",
+      "Check my rescheduling requests",
+      "Check my contact submissions",
     ],
   },
   artist: {
     subtitle: "Holiday Event Concierge · Artist AI",
     welcome:
-      "Season's greetings! I'm the TalentHire AI Assistant for Performing Artists. Ask me about December bookings, updating your availability, collaboration teams, earnings, or contacting admin.",
+      "Season's greetings! I'm the TalentHire AI Assistant for Performing Artists. Ask me about your offers & discounts, latest reviews, pending bookings, earnings & team payouts, support tickets, or availability.",
     suggestions: [
-      "How do I navigate my Artist Dashboard?",
-      "Which artists can I invite to my team?",
+      "Show my current offers and discounts",
+      "What are my latest reviews?",
       "Show my pending booking requests",
-      "How much have I earned?",
-      "How do I contact admin for support?",
+      "Show my earnings and team payouts",
+      "Check my support tickets",
     ],
   },
 };
@@ -565,55 +565,113 @@ function Chatbot({ user, navigate }) {
 
                       {artistCards.length > 0 && (
                         <div className="chatbot-artist-cards">
-                          {artistCards.map((artist) => (
-                            <div
-                              key={artist.artist_id}
-                              className="chatbot-artist-card"
-                            >
-                              <div className="chatbot-artist-card-top">
-                                <div>
-                                  <div className="chatbot-artist-name">
-                                    {artist.stage_name}
-                                    {artist.is_verified && (
-                                      <span
-                                        className="chatbot-verified-badge"
-                                        title="Verified Artist"
-                                      >
-                                        ✓ Verified
-                                      </span>
-                                    )}
+                          {artistCards.map((artist) => {
+                            const activeOffer =
+                              artist.active_offer && artist.active_offer.status === "active"
+                                ? artist.active_offer
+                                : null;
+                            const hasActiveDiscount = Boolean(
+                              activeOffer ||
+                                (artist.has_active_offer && artist.discounted_price_inr),
+                            );
+                            const originalPriceNum = Number(
+                              activeOffer?.original_price || artist.starting_price_inr || 0,
+                            );
+                            const discountedPriceNum = Number(
+                              activeOffer?.discounted_price ||
+                                artist.discounted_price_inr ||
+                                originalPriceNum,
+                            );
+                            const pctNum = Number(
+                              activeOffer?.discount_percentage ||
+                                artist.discount_percentage ||
+                                0,
+                            );
+                            const pctLabel =
+                              hasActiveDiscount && Number.isFinite(pctNum) && pctNum > 0
+                                ? `${pctNum % 1 === 0 ? pctNum.toFixed(0) : pctNum}% OFF`
+                                : "";
+
+                            return (
+                              <div
+                                key={artist.artist_id}
+                                className="chatbot-artist-card"
+                              >
+                                <div className="chatbot-artist-card-top">
+                                  <div>
+                                    <div className="chatbot-artist-name">
+                                      {artist.stage_name}
+                                      {artist.is_verified && (
+                                        <span
+                                          className="chatbot-verified-badge"
+                                          title="Verified Artist"
+                                        >
+                                          ✓ Verified
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="chatbot-artist-meta">
+                                      {artist.category}
+                                      {artist.service_coverage_label
+                                        ? ` • ${artist.service_coverage_label}`
+                                        : artist.location
+                                          ? ` • ${artist.location}`
+                                          : ""}
+                                    </div>
                                   </div>
-                                  <div className="chatbot-artist-meta">
-                                    {artist.category}
-                                    {artist.service_coverage_label
-                                      ? ` • ${artist.service_coverage_label}`
-                                      : artist.location
-                                        ? ` • ${artist.location}`
-                                        : ""}
-                                  </div>
+                                  {originalPriceNum > 0 && (
+                                    <div className="chatbot-artist-pricing">
+                                      {hasActiveDiscount ? (
+                                        <>
+                                          <div className="chatbot-artist-price-top">
+                                            <span className="chatbot-artist-price-original">
+                                              ₹{originalPriceNum.toLocaleString("en-IN")}
+                                            </span>
+                                            {pctLabel && (
+                                              <span className="chatbot-discount-badge">
+                                                {pctLabel}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="chatbot-artist-price chatbot-artist-price-final">
+                                            ₹{discountedPriceNum.toLocaleString("en-IN")}
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <div className="chatbot-artist-price">
+                                          ₹{originalPriceNum.toLocaleString("en-IN")}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
-                                {artist.starting_price_inr && (
-                                  <div className="chatbot-artist-price">
-                                    ₹
-                                    {Number(
-                                      artist.starting_price_inr,
-                                    ).toLocaleString("en-IN")}
+                                {navigate && (
+                                  <div className="chatbot-artist-card-actions">
+                                    <button
+                                      type="button"
+                                      className="chatbot-artist-link-btn"
+                                      onClick={() => {
+                                        handleInternalNavigate(`/artists/${artist.artist_id}`);
+                                      }}
+                                    >
+                                      View Profile →
+                                    </button>
+                                    {uiRole === "customer" && (
+                                      <button
+                                        type="button"
+                                        className="chatbot-artist-link-btn chatbot-artist-link-btn--primary"
+                                        onClick={() => {
+                                          handleInternalNavigate(`/book-artist/${artist.artist_id}`);
+                                        }}
+                                      >
+                                        Book Now
+                                      </button>
+                                    )}
                                   </div>
                                 )}
                               </div>
-                              {navigate && (
-                                <button
-                                  type="button"
-                                  className="chatbot-artist-link-btn"
-                                  onClick={() => {
-                                    navigate(`/artists/${artist.artist_id}`);
-                                  }}
-                                >
-                                  View Profile →
-                                </button>
-                              )}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>

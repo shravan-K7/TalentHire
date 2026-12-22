@@ -103,6 +103,10 @@ def build_gemini_tools(role: str = "customer") -> list[types.Tool]:
                         type=types.Type.BOOLEAN,
                         description="If true, only return verified artists.",
                     ),
+                    "on_offer_only": types.Schema(
+                        type=types.Type.BOOLEAN,
+                        description="If true, only return artists with a currently active promotional discount offer.",
+                    ),
                     "limit": types.Schema(
                         type=types.Type.INTEGER,
                         description="Maximum number of artists to return (1 to 10, default 5).",
@@ -168,14 +172,54 @@ def build_gemini_tools(role: str = "customer") -> list[types.Tool]:
             name="get_platform_policies",
             description=(
                 "Retrieve authoritative TalentHire booking, payment, commission (8% platform / 92% artist), "
-                "cancellation, refund, and rescheduling policies."
+                "cancellation, refund, rescheduling, and promotional offers & discounts policies."
             ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
                 properties={
                     "topic": types.Schema(
                         type=types.Type.STRING,
-                        description="Optional topic: all, booking, payment, commission, cancellation, refund, rescheduling, service_coverage, collaboration, team_booking, navigation, guide, faq, or support.",
+                        description="Optional topic: all, booking, payment, commission, cancellation, refund, rescheduling, offers, discount, service_coverage, collaboration, team_booking, navigation, guide, faq, or support.",
+                    ),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="get_artist_reviews",
+            description=(
+                "Retrieve public reviews, rating breakdown, and average rating for a specific active TalentHire artist "
+                "by artist_id or stage_name."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "artist_id": types.Schema(
+                        type=types.Type.INTEGER,
+                        description="Optional artist ID.",
+                    ),
+                    "stage_name": types.Schema(
+                        type=types.Type.STRING,
+                        description="Optional artist stage name.",
+                    ),
+                    "limit": types.Schema(
+                        type=types.Type.INTEGER,
+                        description="Maximum reviews to return (1 to 15, default 5).",
+                    ),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="get_upcoming_performances",
+            description=(
+                "Retrieve upcoming accepted public performances on TalentHire with minimal "
+                "public details (event type, date, time, location, and artist summary)."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "limit": types.Schema(
+                        type=types.Type.INTEGER,
+                        description="Maximum upcoming performances to return (1 to 10, default 6).",
                     ),
                 },
             ),
@@ -338,6 +382,41 @@ def build_gemini_tools(role: str = "customer") -> list[types.Tool]:
                         },
                     ),
                 ),
+                types.FunctionDeclaration(
+                    name="get_my_customer_rescheduling_requests",
+                    description="Retrieve rescheduling requests submitted by the authenticated customer.",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "status_filter": types.Schema(
+                                type=types.Type.STRING,
+                                description="Optional status filter: all, pending, approved, rejected, or cancelled.",
+                            ),
+                            "limit": types.Schema(
+                                type=types.Type.INTEGER,
+                                description="Maximum number of requests to return (1 to 20, default 10).",
+                            ),
+                        },
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="get_my_contact_submissions",
+                    description="Retrieve the authenticated user's own Contact Us submissions and statuses.",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "limit": types.Schema(
+                                type=types.Type.INTEGER,
+                                description="Maximum submissions to return (1 to 20, default 10).",
+                            ),
+                        },
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="get_my_deactivation_status",
+                    description="Retrieve the authenticated user's latest account deactivation request status.",
+                    parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+                ),
             ]
         )
     elif role == "artist":
@@ -491,6 +570,67 @@ def build_gemini_tools(role: str = "customer") -> list[types.Tool]:
                         required=["team_booking_id"],
                     ),
                 ),
+                types.FunctionDeclaration(
+                    name="get_my_offers",
+                    description="Retrieve the authenticated artist's own promotional offers (active, scheduled, expired, inactive) and discounted price preview.",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "limit": types.Schema(
+                                type=types.Type.INTEGER,
+                                description="Maximum offers to return (1 to 20, default 10).",
+                            ),
+                        },
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="get_my_reviews",
+                    description="Retrieve reviews and rating breakdown received by the authenticated artist.",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "limit": types.Schema(
+                                type=types.Type.INTEGER,
+                                description="Maximum reviews to return (1 to 20, default 10).",
+                            ),
+                        },
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="get_my_support_tickets",
+                    description="Retrieve support tickets submitted by the authenticated artist along with unread admin reply counts.",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "status_filter": types.Schema(
+                                type=types.Type.STRING,
+                                description="Optional status filter: all, open, in_progress, awaiting_response, resolved, or closed.",
+                            ),
+                            "limit": types.Schema(
+                                type=types.Type.INTEGER,
+                                description="Maximum tickets to return (1 to 20, default 10).",
+                            ),
+                        },
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="get_my_contact_submissions",
+                    description="Retrieve the authenticated artist's own Contact Us submissions and statuses.",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "limit": types.Schema(
+                                type=types.Type.INTEGER,
+                                description="Maximum submissions to return (1 to 20, default 10).",
+                            ),
+                        },
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="get_my_deactivation_status",
+                    description="Retrieve the authenticated artist's latest account deactivation request status.",
+                    parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+                ),
             ]
         )
 
@@ -506,7 +646,11 @@ def build_system_instruction(role: str) -> str:
     role_guidance = (
         "The current user is signed in as a Performing Artist. "
         "You have read-only artist tools to inspect their own account data:\n"
-        "- `get_my_artist_profile`: use when they ask about their profile, verification status, category, starting price, base location, or service coverage (states and districts).\n"
+        "- `get_my_artist_profile`: use when they ask about their profile, verification status, category, starting price, active offer status, base location, or service coverage (states and districts).\n"
+        "- `get_my_offers`: use when they ask about their promotional offers, active/scheduled/expired/inactive discounts, or offer history.\n"
+        "- `get_my_reviews`: use when they ask about their ratings, review breakdown, or latest customer reviews.\n"
+        "- `get_my_support_tickets`: use when they ask about their Help & Support tickets or unread admin replies.\n"
+        "- `get_my_contact_submissions` / `get_my_deactivation_status`: use when they ask about their Contact Us enquiries or account deactivation request status.\n"
         "- `get_my_incoming_bookings`: use when they ask about pending individual booking requests, upcoming shows, or past bookings.\n"
         "- `get_my_artist_booking_details`: use when they ask about a specific individual booking ID.\n"
         "- `get_my_earnings`: use when they ask how much they have earned, pending vs completed payouts, or commission.\n"
@@ -524,8 +668,10 @@ def build_system_instruction(role: str) -> str:
         "- `get_my_team_bookings` / `get_team_booking_details`: use when they ask about their collaboration team bookings.\n"
         "- `get_my_payment_status`: use when they ask about their payment status, amounts, or refunds.\n"
         "- `get_cancellation_refund_details`: use when they ask about cancellation eligibility or estimated refund for a booking (or general cancellation rules).\n"
+        "- `get_my_customer_rescheduling_requests`: use when they ask about the status of their rescheduling requests.\n"
         "- `get_my_favorites`: use when they ask about their saved/favorite artists.\n"
-        "- `get_my_notifications`: use when they ask about their notifications or unread alerts."
+        "- `get_my_notifications`: use when they ask about their notifications or unread alerts.\n"
+        "- `get_my_contact_submissions` / `get_my_deactivation_status`: use when they ask about their Contact Us enquiries or account deactivation request status."
     )
 
     boundaries = (
@@ -570,9 +716,11 @@ def build_system_instruction(role: str) -> str:
         "- If required information is missing (e.g., district, date, or booking ID), ask a concise clarifying question.\n\n"
         "WEBSITE GUIDE & SUPPORT ROUTES (use ONLY these real routes, format clickable links as `[Label](/path)`):\n"
         "- Home: `/` | Explore Artists & Teams: `/artists` | About & Contact: `/about`\n"
-        "- Artist Profile: `/artists/<id>` | Team Profile: `/teams/<id>`\n"
+        "- Artist Profile: `/artists/<id>` | Book Artist: `/book-artist/<id>` | Team Profile: `/teams/<id>`\n"
         "- Customer Dashboard (bookings, favorites, notifications): `/customer-dashboard`\n"
-        "- Artist Dashboard (bookings, portfolio, availability, earnings, collaboration, Help & Support): `/artist-dashboard`\n"
+        "- Artist Dashboard (bookings, portfolio, availability, earnings, offers, collaboration, Help & Support): `/artist-dashboard`\n"
+        "- Artist Offers & Discounts: `/artist-dashboard?tab=offers` | Artist Support: `/artist-dashboard?tab=support`\n"
+        "- Contact Us: `/contact`\n"
         "- For unresolved issues: guide artists to the Help & Support tab in `/artist-dashboard` to message admins, and guide customers to `/customer-dashboard` or `/about`. Never claim a support ticket was submitted by chat.\n\n"
         "CAPABILITY BOUNDARIES:\n"
         f"{boundaries}\n\n"
@@ -617,6 +765,14 @@ def _classify_topic(tools_called: list[str], user_message: str) -> str:
     tool_topic_map = {
         "search_artists": "Artist Search",
         "get_artist_details": "Artist Search",
+        "get_artist_reviews": "Reviews & Ratings",
+        "get_my_reviews": "Reviews & Ratings",
+        "get_my_offers": "Offers & Discounts",
+        "get_my_support_tickets": "General & Support",
+        "get_my_contact_submissions": "General & Support",
+        "get_my_deactivation_status": "General & Support",
+        "get_upcoming_performances": "Artist Search",
+        "get_my_customer_rescheduling_requests": "Rescheduling",
         "get_categories": "Artist Search",
         "check_artist_availability": "Availability",
         "get_my_availability": "Availability",
@@ -677,16 +833,32 @@ def _extract_artist_cards(tool_name: str, result: dict[str, Any]) -> list[dict[s
 
 def _build_followup_suggestions(role: str, tools_called: list[str]) -> list[str]:
     if role == "artist":
+        if "get_my_offers" in tools_called:
+            return ["Show my earnings and team payouts", "Show my pending booking requests"]
+        if "get_my_reviews" in tools_called:
+            return ["Show my current offers and discounts", "Show my upcoming bookings"]
+        if "get_my_support_tickets" in tools_called:
+            return ["Check my contact submissions", "Show my availability"]
         if "get_my_incoming_bookings" in tools_called:
             return ["Show my availability", "Do I have any pending rescheduling requests?"]
         if "get_my_earnings" in tools_called:
-            return ["Show my upcoming bookings", "Is my profile verified?"]
+            return ["Show my current offers and discounts", "What are my latest reviews?"]
+        if "get_my_contact_submissions" in tools_called or "get_my_deactivation_status" in tools_called:
+            return ["Check my support tickets", "Show my profile"]
         return []
 
     if "search_artists" in tools_called or "get_artist_details" in tools_called:
-        return ["Show my upcoming bookings", "What is the cancellation policy?"]
+        return ["Which artists have discounts right now?", "Show upcoming performances on TalentHire"]
+    if "get_artist_reviews" in tools_called:
+        return ["Which artists have discounts right now?", "Show my upcoming bookings"]
+    if "get_upcoming_performances" in tools_called:
+        return ["Which artists have discounts right now?", "Show my upcoming bookings"]
     if "get_my_bookings" in tools_called:
-        return ["Check my payment status", "Explain my cancellation policy"]
+        return ["Check my rescheduling requests", "Check my payment status"]
+    if "get_my_customer_rescheduling_requests" in tools_called:
+        return ["Show my upcoming bookings", "Check my contact submissions"]
+    if "get_my_contact_submissions" in tools_called or "get_my_deactivation_status" in tools_called:
+        return ["Show my upcoming bookings", "What is the cancellation policy?"]
     return []
 
 

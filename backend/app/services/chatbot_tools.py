@@ -28,21 +28,38 @@ from app.services.collaboration_service import (
     serialize_district_data,
     serialize_team_booking,
 )
+from app.services.offer_service import (
+    build_public_offer_payload,
+    calculate_discounted_price,
+    get_active_offers_map,
+    get_artist_active_or_scheduled_offer,
+    get_artist_current_offer,
+    serialize_offer,
+)
 from app.models import (
+    AccountDeactivationRequest,
     ArtistAvailability,
+    ArtistOffer,
     ArtistProfile,
     ArtistServiceDistrict,
     Booking,
     Category,
     CollaborationTeam,
     CollaborationTeamMember,
+    ContactMessage,
     District,
     FavoriteArtist,
     Notification,
     Payment,
+    Portfolio,
     ReschedulingRequest,
+    Review,
     State,
+    SupportMessage,
+    SupportTicket,
     TeamBooking,
+    TeamBookingArtistPayout,
+    TeamBookingCancellation,
     TeamBookingMemberConfirmation,
 )
 
@@ -158,11 +175,13 @@ def search_artists(
     min_price: float | None = None,
     max_price: float | None = None,
     verified_only: bool = False,
+    on_offer_only: bool = False,
     limit: int = 5,
 ) -> dict[str, Any]:
     """
     Search public active performing artists on TalentHire by keyword, category,
-    authoritative service district/state, price range, or verification status.
+    authoritative service district/state, effective discounted price range,
+    active offer status, or verification status.
     """
     qs = (
         ArtistProfile.objects.filter(is_active=True, user__is_active=True)
@@ -226,12 +245,7 @@ def search_artists(
     qs = qs.distinct()
 
     min_dec = _parse_decimal(min_price, "min_price")
-    if min_dec is not None:
-        qs = qs.filter(starting_price__gte=min_dec)
-
     max_dec = _parse_decimal(max_price, "max_price")
-    if max_dec is not None:
-        qs = qs.filter(starting_price__lte=max_dec)
 
     if verified_only:
         qs = qs.filter(is_verified=True)
@@ -241,32 +255,70 @@ def search_artists(
     except (TypeError, ValueError):
         safe_limit = 5
 
-    total_matches = qs.count()
-    artists = qs.order_by("-is_verified", "-years_of_experience", "starting_price")[:safe_limit]
+    now = timezone.now()
+    # When filtering by offer or effective price, evaluate active offers via offer_service
+    # so budget filtering matches the real discounted price (without exposing non-active offers).
+    ordered_qs = qs.order_by("-is_verified", "-years_of_experience", "starting_price")
+    needs_offer_filter = bool(on_offer_only) or min_dec is not None or max_dec is not None
+
+    if needs_offer_filter:
+        candidates = list(ordered_qs)
+        active_offers_map = get_active_offers_map([a.id for a in candidates], now=now)
+        filtered: list[tuple[ArtistProfile, dict[str, Any] | None]] = []
+        for a in candidates:
+            public_offer = build_public_offer_payload(a, offer=active_offers_map.get(a.id), now=now)
+            if on_offer_only and public_offer is None:
+                continue
+            effective_price = (
+                Decimal(public_offer["discounted_price"])
+                if public_offer is not None
+                else Decimal(str(a.starting_price))
+            )
+            if min_dec is not None and effective_price < min_dec:
+                continue
+            if max_dec is not None and effective_price > max_dec:
+                continue
+            filtered.append((a, public_offer))
+
+        total_matches = len(filtered)
+        selected = filtered[:safe_limit]
+    else:
+        total_matches = ordered_qs.count()
+        page_artists = list(ordered_qs[:safe_limit])
+        active_offers_map = get_active_offers_map([a.id for a in page_artists], now=now)
+        selected = [
+            (a, build_public_offer_payload(a, offer=active_offers_map.get(a.id), now=now))
+            for a in page_artists
+        ]
 
     results = []
-    for a in artists:
+    for a, public_offer in selected:
         cov = _get_artist_coverage_summary(a)
-        results.append(
-            {
-                "artist_id": a.id,
-                "stage_name": a.stage_name,
-                "category": a.category.name if a.category else "",
-                "location": cov["base_location"],
-                "base_location": cov["base_location"],
-                "service_coverage_label": cov["service_coverage_label"],
-                "covered_states_count": cov["covered_states_count"],
-                "covered_districts_count": cov["covered_districts_count"],
-                "starting_price_inr": str(a.starting_price),
-                "years_of_experience": a.years_of_experience,
-                "is_verified": a.is_verified,
-                "travel_preference": cov["travel_preference"],
-            }
-        )
+        item = {
+            "artist_id": a.id,
+            "stage_name": a.stage_name,
+            "category": a.category.name if a.category else "",
+            "location": cov["base_location"],
+            "base_location": cov["base_location"],
+            "service_coverage_label": cov["service_coverage_label"],
+            "covered_states_count": cov["covered_states_count"],
+            "covered_districts_count": cov["covered_districts_count"],
+            "starting_price_inr": str(a.starting_price),
+            "has_active_offer": public_offer is not None,
+            "discount_percentage": public_offer["discount_percentage"] if public_offer else None,
+            "discount_amount_inr": public_offer["discount_amount"] if public_offer else None,
+            "discounted_price_inr": public_offer["discounted_price"] if public_offer else None,
+            "active_offer": public_offer,
+            "years_of_experience": a.years_of_experience,
+            "is_verified": a.is_verified,
+            "travel_preference": cov["travel_preference"],
+        }
+        results.append(item)
 
     return {
         "total_matches": total_matches,
         "returned_count": len(results),
+        "on_offer_only": bool(on_offer_only),
         "artists": results,
     }
 
@@ -311,6 +363,10 @@ def get_artist_details(
     )
 
     cov = _get_artist_coverage_summary(artist)
+    now = timezone.now()
+    active_offer = get_artist_current_offer(artist, now=now)
+    public_offer = build_public_offer_payload(artist, offer=active_offer, now=now)
+    portfolio_summary = _get_artist_portfolio_summary(artist, public_only=True)
     return {
         "found": True,
         "artist": {
@@ -326,12 +382,24 @@ def get_artist_details(
             "covered_districts_count": cov["covered_districts_count"],
             "service_states": cov["service_states"],
             "starting_price_inr": str(artist.starting_price),
+            "max_performing_hours": (
+                float(artist.max_performing_hours)
+                if artist.max_performing_hours is not None
+                else None
+            ),
+            "has_active_offer": public_offer is not None,
+            "discount_percentage": public_offer["discount_percentage"] if public_offer else None,
+            "discount_amount_inr": public_offer["discount_amount"] if public_offer else None,
+            "discounted_price_inr": public_offer["discounted_price"] if public_offer else None,
+            "active_offer": public_offer,
             "travel_preference": cov["travel_preference"],
             "performance_types": artist.performance_types if isinstance(artist.performance_types, list) else [],
             "is_verified": artist.is_verified,
             "avg_rating": avg_rating,
             "review_count": review_agg["review_count"] or 0,
             "portfolio_url": artist.portfolio_url,
+            "featured_portfolio_item": portfolio_summary["featured_portfolio_item"],
+            "portfolio_counts": portfolio_summary["portfolio_counts"],
         },
     }
 
@@ -522,6 +590,31 @@ def get_platform_policies(topic: str = "all") -> dict[str, Any]:
             "login": "/login (Sign in to your Customer, Artist, or Admin account)",
             "register": "/register (Create a new Customer or Performing Artist account)",
         },
+        "offers_and_discounts": {
+            "overview": (
+                "Artists can configure percentage-based promotional offers (0.01% to 99.99%) "
+                "from /artist-dashboard -> Offers & Discounts without changing their original starting fee."
+            ),
+            "validity_options": (
+                "Three validity modes are supported: (1) No expiry (active immediately until deactivated), "
+                "(2) Custom date range (scheduled until start date, auto-expired after end date), and "
+                "(3) Immediate activation with an expiry date."
+            ),
+            "single_active_rule": (
+                "Each artist may have at most one active or scheduled offer at a time. "
+                "Only currently active offers are shown publicly; scheduled, expired, and inactive offers are hidden."
+            ),
+            "booking_snapshot_and_commission": (
+                "When a customer creates an individual artist booking while an offer is active, the backend "
+                "calculates and snapshots original_price, discount_percentage, discount_amount, and agreed_price. "
+                f"Later offer edits or expiry do not alter existing bookings. TalentHire's {commission_pct}% commission "
+                f"and {artist_share_pct}% artist share are calculated on the final discounted booking amount."
+            ),
+            "team_booking_scope": (
+                "Individual artist offers apply only to individual artist bookings and are not automatically applied "
+                "to collaboration team package prices."
+            ),
+        },
         "faq": {
             "registration_and_login": "Create a Customer or Artist account on /register, or sign in at /login using your username/email or Google.",
             "artist_discovery": "Use /artists to filter by category, state, exact service district, and budget. Only artists who selected your district in ArtistServiceDistrict can be booked there.",
@@ -545,11 +638,64 @@ def get_platform_policies(topic: str = "all") -> dict[str, Any]:
         "location": {"service_coverage": policies["service_coverage"]},
         "collaboration": {"collaboration_and_team_bookings": policies["collaboration_and_team_bookings"]},
         "team_booking": {"collaboration_and_team_bookings": policies["collaboration_and_team_bookings"]},
+        "offers": {"offers_and_discounts": policies["offers_and_discounts"]},
+        "discount": {"offers_and_discounts": policies["offers_and_discounts"]},
+        "discounts": {"offers_and_discounts": policies["offers_and_discounts"]},
         "navigation": {"navigation_guide": policies["navigation_guide"]},
         "guide": {"navigation_guide": policies["navigation_guide"]},
+        "offers_and_discounts": {
+            "overview": (
+                "Artists can configure percentage-based promotional offers (0.01% to 99.99%) "
+                "from /artist-dashboard -> Offers & Discounts without changing their original starting fee."
+            ),
+            "validity_options": (
+                "Three validity modes are supported: (1) No expiry (active immediately until deactivated), "
+                "(2) Custom date range (scheduled until start date, auto-expired after end date), and "
+                "(3) Immediate activation with an expiry date."
+            ),
+            "single_active_rule": (
+                "Each artist may have at most one active or scheduled offer at a time. "
+                "Only currently active offers are shown publicly; scheduled, expired, and inactive offers are hidden."
+            ),
+            "booking_snapshot_and_commission": (
+                "When a customer creates an individual artist booking while an offer is active, the backend "
+                "calculates and snapshots original_price, discount_percentage, discount_amount, and agreed_price. "
+                f"Later offer edits or expiry do not alter existing bookings. TalentHire's {commission_pct}% commission "
+                f"and {artist_share_pct}% artist share are calculated on the final discounted booking amount."
+            ),
+            "team_booking_scope": (
+                "Individual artist offers apply only to individual artist bookings and are not automatically applied "
+                "to collaboration team package prices."
+            ),
+        },
         "faq": {"faq": policies["faq"]},
         "support": {
-            "faq": {"account_support": policies["faq"]["account_support"]},
+            "offers_and_discounts": {
+            "overview": (
+                "Artists can configure percentage-based promotional offers (0.01% to 99.99%) "
+                "from /artist-dashboard -> Offers & Discounts without changing their original starting fee."
+            ),
+            "validity_options": (
+                "Three validity modes are supported: (1) No expiry (active immediately until deactivated), "
+                "(2) Custom date range (scheduled until start date, auto-expired after end date), and "
+                "(3) Immediate activation with an expiry date."
+            ),
+            "single_active_rule": (
+                "Each artist may have at most one active or scheduled offer at a time. "
+                "Only currently active offers are shown publicly; scheduled, expired, and inactive offers are hidden."
+            ),
+            "booking_snapshot_and_commission": (
+                "When a customer creates an individual artist booking while an offer is active, the backend "
+                "calculates and snapshots original_price, discount_percentage, discount_amount, and agreed_price. "
+                f"Later offer edits or expiry do not alter existing bookings. TalentHire's {commission_pct}% commission "
+                f"and {artist_share_pct}% artist share are calculated on the final discounted booking amount."
+            ),
+            "team_booking_scope": (
+                "Individual artist offers apply only to individual artist bookings and are not automatically applied "
+                "to collaboration team package prices."
+            ),
+        },
+        "faq": {"account_support": policies["faq"]["account_support"]},
             "navigation_guide": policies["navigation_guide"],
         },
     }
@@ -639,6 +785,10 @@ def get_my_bookings(
                 "event_date": _format_kolkata_dt(b.event_date),
                 "event_location": b.event_location,
                 "status": b.status,
+                "original_price_inr": str(b.original_price) if b.original_price is not None else None,
+                "discount_percentage": str(b.discount_percentage) if b.discount_percentage else "0.00",
+                "discount_amount_inr": str(b.discount_amount) if b.discount_amount else "0.00",
+                "has_discount": bool(b.discount_percentage and b.discount_percentage > Decimal("0.00")),
                 "agreed_price_inr": str(b.agreed_price) if b.agreed_price is not None else None,
                 "payment_status": payment.status if payment else "unpaid",
                 "payment_deadline": (
@@ -693,6 +843,10 @@ def get_booking_details(
         "city": booking.city,
         "status": booking.status,
         "customer_budget_inr": str(booking.customer_budget) if booking.customer_budget is not None else None,
+        "original_price_inr": str(booking.original_price) if booking.original_price is not None else None,
+        "discount_percentage": str(booking.discount_percentage) if booking.discount_percentage else "0.00",
+        "discount_amount_inr": str(booking.discount_amount) if booking.discount_amount else "0.00",
+        "has_discount": bool(booking.discount_percentage and booking.discount_percentage > Decimal("0.00")),
         "agreed_price_inr": str(booking.agreed_price) if booking.agreed_price is not None else None,
         "payment_status": payment.status if payment else "unpaid",
         "paid_amount_inr": str(payment.amount) if (payment and payment.status == Payment.Status.SUCCESS) else None,
@@ -861,17 +1015,31 @@ def get_my_favorites(
     )
 
     total_count = qs.count()
-    favorites = [
-        {
-            "artist_id": fav.artist.id,
-            "stage_name": fav.artist.stage_name,
-            "category": fav.artist.category.name if fav.artist.category else "",
-            "location": fav.artist.location,
-            "starting_price_inr": str(fav.artist.starting_price),
-            "is_verified": fav.artist.is_verified,
-        }
-        for fav in qs[:safe_limit]
-    ]
+    fav_items = list(qs[:safe_limit])
+    now = timezone.now()
+    active_offers_map = get_active_offers_map([fav.artist_id for fav in fav_items], now=now)
+    favorites = []
+    for fav in fav_items:
+        public_offer = build_public_offer_payload(
+            fav.artist,
+            offer=active_offers_map.get(fav.artist_id),
+            now=now,
+        )
+        favorites.append(
+            {
+                "artist_id": fav.artist.id,
+                "stage_name": fav.artist.stage_name,
+                "category": fav.artist.category.name if fav.artist.category else "",
+                "location": fav.artist.location,
+                "starting_price_inr": str(fav.artist.starting_price),
+                "has_active_offer": public_offer is not None,
+                "discount_percentage": public_offer["discount_percentage"] if public_offer else None,
+                "discount_amount_inr": public_offer["discount_amount"] if public_offer else None,
+                "discounted_price_inr": public_offer["discounted_price"] if public_offer else None,
+                "active_offer": public_offer,
+                "is_verified": fav.artist.is_verified,
+            }
+        )
 
     return {
         "total_count": total_count,
@@ -940,6 +1108,11 @@ def get_my_artist_profile(user: Any) -> dict[str, Any]:
     )
 
     cov = _get_artist_coverage_summary(artist)
+    now = timezone.now()
+    current_offer = get_artist_current_offer(artist, now=now)
+    public_offer = build_public_offer_payload(artist, offer=current_offer, now=now)
+    active_or_scheduled = get_artist_active_or_scheduled_offer(artist, now=now)
+    portfolio_summary = _get_artist_portfolio_summary(artist, public_only=False)
     profile: dict[str, Any] = {
         "artist_id": artist.id,
         "stage_name": artist.stage_name,
@@ -954,10 +1127,25 @@ def get_my_artist_profile(user: Any) -> dict[str, Any]:
         "covered_districts_count": cov["covered_districts_count"],
         "service_states": cov["service_states"],
         "starting_price_inr": str(artist.starting_price),
+        "max_performing_hours": (
+            float(artist.max_performing_hours)
+            if artist.max_performing_hours is not None
+            else None
+        ),
+        "has_active_offer": public_offer is not None,
+        "discount_percentage": public_offer["discount_percentage"] if public_offer else None,
+        "discount_amount_inr": public_offer["discount_amount"] if public_offer else None,
+        "discounted_price_inr": public_offer["discounted_price"] if public_offer else None,
+        "active_offer": public_offer,
+        "active_or_scheduled_offer_status": (
+            active_or_scheduled.get_status(now) if active_or_scheduled else None
+        ),
         "travel_preference": cov["travel_preference"],
         "performance_types": artist.performance_types if isinstance(artist.performance_types, list) else [],
         "bio": artist.bio,
-        "portfolio_count": artist.portfolio_items.count(),
+        "portfolio_count": portfolio_summary["portfolio_counts"]["total"],
+        "featured_portfolio_item": portfolio_summary["featured_portfolio_item"],
+        "portfolio_counts": portfolio_summary["portfolio_counts"],
         "avg_rating": avg_rating,
         "review_count": review_agg["review_count"] or 0,
     }
@@ -1021,6 +1209,10 @@ def get_my_incoming_bookings(
                 "event_location": b.event_location,
                 "status": b.status,
                 "customer_budget_inr": str(b.customer_budget) if b.customer_budget is not None else None,
+                "original_price_inr": str(b.original_price) if b.original_price is not None else None,
+                "discount_percentage": str(b.discount_percentage) if b.discount_percentage else "0.00",
+                "discount_amount_inr": str(b.discount_amount) if b.discount_amount else "0.00",
+                "has_discount": bool(b.discount_percentage and b.discount_percentage > Decimal("0.00")),
                 "agreed_price_inr": str(b.agreed_price) if b.agreed_price is not None else None,
                 "payment_status": payment.status if payment else "unpaid",
                 "payment_deadline": (
@@ -1088,6 +1280,10 @@ def get_my_artist_booking_details(
         "expected_audience_size": booking.expected_audience_size,
         "status": booking.status,
         "customer_budget_inr": str(booking.customer_budget) if booking.customer_budget is not None else None,
+        "original_price_inr": str(booking.original_price) if booking.original_price is not None else None,
+        "discount_percentage": str(booking.discount_percentage) if booking.discount_percentage else "0.00",
+        "discount_amount_inr": str(booking.discount_amount) if booking.discount_amount else "0.00",
+        "has_discount": bool(booking.discount_percentage and booking.discount_percentage > Decimal("0.00")),
         "agreed_price_inr": str(booking.agreed_price) if booking.agreed_price is not None else None,
         "artist_share_inr": artist_share,
         "commission_amount_inr": commission_amount,
@@ -1184,6 +1380,37 @@ def get_my_earnings(
     except (TypeError, ValueError):
         safe_limit = 10
 
+    # Team booking artist payouts (strictly scoped to this artist only)
+    team_payouts_qs = (
+        TeamBookingArtistPayout.objects.filter(artist=artist)
+        .select_related("team_booking", "team_booking__team")
+        .order_by("-created_at", "-id")
+    )
+    team_paid_total = Decimal("0.00")
+    team_pending_total = Decimal("0.00")
+    team_payout_items = []
+    for p in team_payouts_qs:
+        amt = p.allocated_amount or Decimal("0.00")
+        if p.payout_status == TeamBookingArtistPayout.Status.PAID:
+            team_paid_total += amt
+        elif p.payout_status in (
+            TeamBookingArtistPayout.Status.PENDING,
+            TeamBookingArtistPayout.Status.PROCESSING,
+        ):
+            team_pending_total += amt
+
+        if len(team_payout_items) < safe_limit:
+            team_payout_items.append(
+                {
+                    "team_booking_id": p.team_booking_id,
+                    "team_name": p.team_booking.team.name if p.team_booking and p.team_booking.team else "",
+                    "event_type": p.team_booking.event_type if p.team_booking else "",
+                    "allocated_amount_inr": str(amt),
+                    "payout_status": p.payout_status,
+                    "paid_at": _format_kolkata_dt(p.paid_at) if p.paid_at else None,
+                }
+            )
+
     return {
         "currency": "INR",
         "commission_percentage": str(PLATFORM_COMMISSION_PERCENT),
@@ -1194,6 +1421,13 @@ def get_my_earnings(
         "total_commission_inr": str(total_commission),
         "payment_records_count": len(payment_items),
         "recent_payments": payment_items[:safe_limit],
+        "team_payouts_summary": {
+            "total_records": team_payouts_qs.count(),
+            "paid_earnings_inr": str(team_paid_total),
+            "pending_earnings_inr": str(team_pending_total),
+            "total_allocated_inr": str(team_paid_total + team_pending_total),
+        },
+        "recent_team_payouts": team_payout_items,
     }
 
 
@@ -1544,6 +1778,31 @@ def get_team_booking_details(
     if serialized.get("owner_contact") and serialized["owner_contact"].get("phone"):
         owner_phone = serialized["owner_contact"]["phone"]
 
+    latest_cancellation = (
+        TeamBookingCancellation.objects.filter(team_booking=tb)
+        .select_related("refund")
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    cancellation_info = None
+    if latest_cancellation:
+        cancellation_info = {
+            "status": latest_cancellation.status,
+            "cancelled_by": latest_cancellation.cancelled_by,
+            "policy_applied": latest_cancellation.policy_applied,
+            "refund_percentage": str(latest_cancellation.refund_percentage),
+            "refund_amount_inr": str(latest_cancellation.refund_amount),
+            "refund_status": (
+                latest_cancellation.refund.status if latest_cancellation.refund else None
+            ),
+            "requested_at": _format_kolkata_dt(latest_cancellation.created_at),
+            "reviewed_at": (
+                _format_kolkata_dt(latest_cancellation.reviewed_at)
+                if latest_cancellation.reviewed_at
+                else None
+            ),
+        }
+
     return {
         "found": True,
         "team_booking": {
@@ -1570,6 +1829,7 @@ def get_team_booking_details(
                 }
                 for p in serialized.get("participating_artists", [])
             ],
+            "cancellation": cancellation_info,
         },
     }
 
@@ -1815,6 +2075,25 @@ def get_artist_team_booking_details(
         return {"found": False, "message": "You do not have permission to view this team booking."}
 
     serialized = serialize_team_booking(tb, current_user=user)
+    # Only expose the authenticated artist's own payout allocation (never other artists' payout details)
+    own_payout = (
+        TeamBookingArtistPayout.objects.filter(team_booking=tb, artist=artist)
+        .first()
+    )
+    my_payout_info = None
+    if own_payout:
+        my_payout_info = {
+            "allocated_amount_inr": str(own_payout.allocated_amount),
+            "original_allocated_amount_inr": (
+                str(own_payout.original_allocated_amount)
+                if own_payout.original_allocated_amount is not None
+                else None
+            ),
+            "refunded_adjustment_amount_inr": str(own_payout.refunded_adjustment_amount),
+            "payout_status": own_payout.payout_status,
+            "paid_at": _format_kolkata_dt(own_payout.paid_at) if own_payout.paid_at else None,
+        }
+
     return {
         "found": True,
         "team_booking": {
@@ -1840,6 +2119,453 @@ def get_artist_team_booking_details(
                 }
                 for p in serialized.get("participating_artists", [])
             ],
+            "my_payout": my_payout_info,
+        },
+    }
+
+
+# ============================================================================
+# CORE ENHANCEMENT TOOLS (Offers, Reviews, Customer Rescheduling, Support)
+# ============================================================================
+
+
+def get_artist_reviews(
+    artist_id: int | None = None,
+    stage_name: str = "",
+    limit: int = 5,
+) -> dict[str, Any]:
+    """
+    Public read-only tool to fetch recent reviews and rating breakdown for an active artist.
+    Never exposes reviewer emails, usernames, or phone numbers.
+    """
+    artist, candidates = _resolve_active_artist(artist_id=artist_id, stage_name=stage_name)
+    if not artist and len(candidates) > 1:
+        return {
+            "found": False,
+            "ambiguous": True,
+            "message": "Multiple artists matched that name. Please clarify which artist you mean.",
+            "candidates": [
+                {
+                    "artist_id": c.id,
+                    "stage_name": c.stage_name,
+                    "category": c.category.name if c.category else "",
+                    "location": c.location,
+                }
+                for c in candidates
+            ],
+        }
+    if not artist:
+        return {"found": False, "message": "No active artist profile matched your request."}
+
+    try:
+        safe_limit = max(1, min(15, int(limit or 5)))
+    except (TypeError, ValueError):
+        safe_limit = 5
+
+    qs = (
+        Review.objects.filter(artist=artist)
+        .select_related("customer", "booking")
+        .order_by("-created_at", "-id")
+    )
+    agg = qs.aggregate(avg_rating=Avg("rating"), total_reviews=Count("id"))
+    avg_rating = round(float(agg["avg_rating"]), 1) if agg["avg_rating"] is not None else None
+    total_reviews = agg["total_reviews"] or 0
+
+    breakdown_raw = qs.values("rating").annotate(count=Count("id"))
+    breakdown_map = {row["rating"]: row["count"] for row in breakdown_raw}
+    ratings_breakdown = {str(star): breakdown_map.get(star, 0) for star in range(5, 0, -1)}
+
+    reviews = []
+    for r in qs[:safe_limit]:
+        # Only display first name or generic label publicly (no email/phone/username leak).
+        reviewer_name = (r.customer.first_name or "Verified Customer") if r.customer else "Verified Customer"
+        reviews.append(
+            {
+                "rating": r.rating,
+                "comment": r.comment,
+                "reviewer_name": reviewer_name,
+                "event_type": r.booking.event_type if r.booking else "",
+                "created_at": _format_kolkata_dt(r.created_at),
+            }
+        )
+
+    return {
+        "found": True,
+        "artist_id": artist.id,
+        "stage_name": artist.stage_name,
+        "avg_rating": avg_rating,
+        "total_reviews": total_reviews,
+        "ratings_breakdown": ratings_breakdown,
+        "returned_count": len(reviews),
+        "reviews": reviews,
+    }
+
+
+def get_my_customer_rescheduling_requests(
+    user: Any,
+    status_filter: str = "all",
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Customer-only read-only tool to inspect the authenticated customer's rescheduling requests.
+    """
+    customer = _require_customer_user(user)
+    qs = (
+        ReschedulingRequest.objects.filter(customer=customer)
+        .select_related("booking", "artist")
+        .order_by("-requested_at", "-id")
+    )
+
+    normalized = (status_filter or "all").strip().lower()
+    if normalized in (
+        ReschedulingRequest.Status.PENDING,
+        ReschedulingRequest.Status.APPROVED,
+        ReschedulingRequest.Status.REJECTED,
+        ReschedulingRequest.Status.CANCELLED,
+    ):
+        qs = qs.filter(status=normalized)
+    elif normalized not in ("all", ""):
+        raise ValueError("Invalid status_filter. Use all, pending, approved, rejected, or cancelled.")
+
+    try:
+        safe_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    total_count = qs.count()
+    requests_list = []
+    for req in qs[:safe_limit]:
+        requests_list.append(
+            {
+                "request_id": req.id,
+                "booking_id": req.booking_id,
+                "artist_name": req.artist.stage_name if req.artist else "",
+                "original_event_date": _format_kolkata_dt(req.original_event_date),
+                "new_event_date": _format_kolkata_dt(req.new_event_date),
+                "status": req.status,
+                "reason": req.reason,
+                "artist_response": req.artist_response,
+                "requested_at": _format_kolkata_dt(req.requested_at),
+                "responded_at": _format_kolkata_dt(req.responded_at) if req.responded_at else None,
+            }
+        )
+
+    return {
+        "status_filter": normalized or "all",
+        "total_count": total_count,
+        "returned_count": len(requests_list),
+        "requests": requests_list,
+    }
+
+
+def get_my_offers(
+    user: Any,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Artist-only read-only tool to inspect the authenticated artist's own offers
+    (active, scheduled, expired, inactive) and pricing summary via offer_service.
+    """
+    artist = _require_artist_profile(user)
+    try:
+        safe_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    now = timezone.now()
+    qs = ArtistOffer.objects.filter(artist=artist).select_related("artist").order_by("-created_at", "-id")
+    total_count = qs.count()
+    offers = [serialize_offer(offer, now=now) for offer in qs[:safe_limit]]
+    current_offer = get_artist_current_offer(artist, now=now)
+    active_or_scheduled = get_artist_active_or_scheduled_offer(artist, now=now)
+
+    return {
+        "artist_id": artist.id,
+        "starting_price_inr": str(artist.starting_price),
+        "total_count": total_count,
+        "returned_count": len(offers),
+        "current_offer": serialize_offer(current_offer, now=now) if current_offer else None,
+        "active_or_scheduled_offer": (
+            serialize_offer(active_or_scheduled, now=now) if active_or_scheduled else None
+        ),
+        "offers": offers,
+    }
+
+
+def get_my_reviews(
+    user: Any,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Artist-only read-only tool to inspect reviews received by the authenticated artist.
+    Never exposes customer emails or phone numbers.
+    """
+    artist = _require_artist_profile(user)
+    try:
+        safe_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    qs = (
+        Review.objects.filter(artist=artist)
+        .select_related("customer", "booking")
+        .order_by("-created_at", "-id")
+    )
+    agg = qs.aggregate(avg_rating=Avg("rating"), total_reviews=Count("id"))
+    avg_rating = round(float(agg["avg_rating"]), 1) if agg["avg_rating"] is not None else None
+    total_reviews = agg["total_reviews"] or 0
+
+    breakdown_raw = qs.values("rating").annotate(count=Count("id"))
+    breakdown_map = {row["rating"]: row["count"] for row in breakdown_raw}
+    ratings_breakdown = {str(star): breakdown_map.get(star, 0) for star in range(5, 0, -1)}
+
+    reviews = []
+    for r in qs[:safe_limit]:
+        reviewer_name = (r.customer.get_full_name() or r.customer.first_name or "Customer") if r.customer else "Customer"
+        reviews.append(
+            {
+                "review_id": r.id,
+                "booking_id": r.booking_id,
+                "rating": r.rating,
+                "comment": r.comment,
+                "reviewer_name": reviewer_name,
+                "event_type": r.booking.event_type if r.booking else "",
+                "created_at": _format_kolkata_dt(r.created_at),
+            }
+        )
+
+    return {
+        "artist_id": artist.id,
+        "avg_rating": avg_rating,
+        "total_reviews": total_reviews,
+        "ratings_breakdown": ratings_breakdown,
+        "returned_count": len(reviews),
+        "reviews": reviews,
+    }
+
+
+def get_my_support_tickets(
+    user: Any,
+    status_filter: str = "all",
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Artist-only read-only tool to inspect the authenticated artist's own support tickets
+    and unread admin reply counts.
+    """
+    artist = _require_artist_profile(user)
+    qs = SupportTicket.objects.filter(artist=artist.user).order_by("-updated_at", "-id")
+
+    normalized = (status_filter or "all").strip().lower()
+    if normalized in (
+        SupportTicket.Status.OPEN,
+        SupportTicket.Status.IN_PROGRESS,
+        SupportTicket.Status.AWAITING_RESPONSE,
+        SupportTicket.Status.RESOLVED,
+        SupportTicket.Status.CLOSED,
+    ):
+        qs = qs.filter(status=normalized)
+    elif normalized not in ("all", ""):
+        raise ValueError(
+            "Invalid status_filter. Use all, open, in_progress, awaiting_response, resolved, or closed."
+        )
+
+    try:
+        safe_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    total_count = qs.count()
+    ticket_list = list(qs[:safe_limit])
+    tickets = []
+    total_unread = 0
+    for ticket in ticket_list:
+        unread_count = (
+            SupportMessage.objects.filter(ticket=ticket, is_read=False)
+            .exclude(sender=artist.user)
+            .count()
+        )
+        total_unread += unread_count
+        last_msg = ticket.messages.order_by("-created_at", "-id").first()
+        tickets.append(
+            {
+                "ticket_id": ticket.id,
+                "ticket_number": ticket.ticket_number,
+                "category": ticket.category,
+                "subject": ticket.subject,
+                "status": ticket.status,
+                "unread_replies_count": unread_count,
+                "last_message_preview": (last_msg.message[:160] if last_msg and last_msg.message else ""),
+                "last_message_at": _format_kolkata_dt(last_msg.created_at) if last_msg else None,
+                "updated_at": _format_kolkata_dt(ticket.updated_at),
+            }
+        )
+
+    return {
+        "status_filter": normalized or "all",
+        "total_count": total_count,
+        "unread_replies_total": total_unread,
+        "returned_count": len(tickets),
+        "tickets": tickets,
+    }
+
+
+# ============================================================================
+# TASK 2 FULL BATCH TOOLS (Portfolio Summary, Contact/Deactivation, Upcoming)
+# ============================================================================
+
+
+def _get_artist_portfolio_summary(artist: ArtistProfile, public_only: bool = True) -> dict[str, Any]:
+    """Build portfolio item counts and featured item metadata for an artist."""
+    qs = artist.portfolio_items.all()
+    if public_only:
+        qs = qs.filter(is_public=True)
+    items = list(qs)
+    photos = sum(1 for i in items if i.item_type == Portfolio.ItemType.PHOTO)
+    videos = sum(1 for i in items if i.item_type == Portfolio.ItemType.VIDEO)
+    youtube = sum(1 for i in items if i.item_type == Portfolio.ItemType.YOUTUBE)
+    featured = next((i for i in items if i.is_featured), None)
+    featured_payload = None
+    if featured is not None:
+        featured_payload = {
+            "title": featured.title,
+            "item_type": featured.item_type,
+        }
+    return {
+        "featured_portfolio_item": featured_payload,
+        "portfolio_counts": {
+            "photos": photos,
+            "videos": videos,
+            "youtube": youtube,
+            "total": len(items),
+        },
+    }
+
+
+def get_upcoming_performances(limit: int = 6) -> dict[str, Any]:
+    """
+    Public read-only tool mirroring public_upcoming_performances_view visibility rules.
+    Returns minimal public details for upcoming accepted bookings of active artists.
+    Never exposes customer PII, prices, or booking IDs.
+    """
+    try:
+        safe_limit = max(1, min(10, int(limit or 6)))
+    except (TypeError, ValueError):
+        safe_limit = 6
+
+    now = timezone.now()
+    qs = (
+        Booking.objects.filter(
+            status=Booking.Status.ACCEPTED,
+            event_date__gte=now,
+            artist__is_active=True,
+            artist__user__is_active=True,
+        )
+        .select_related("artist", "artist__category")
+        .order_by("event_date")[:safe_limit]
+    )
+
+    shows = []
+    for b in qs:
+        local_dt = timezone.localtime(b.event_date, timezone=KOLKATA_TZ)
+        location_parts = [p for p in [b.venue_name, b.city] if p]
+        location = (
+            b.event_location.strip()
+            if b.event_location and b.event_location.strip()
+            else ", ".join(location_parts) or b.artist.location
+        )
+        shows.append(
+            {
+                "event_type": b.event_type,
+                "date_display": local_dt.strftime("%b %d, %Y"),
+                "time_display": local_dt.strftime("%I:%M %p").lstrip("0"),
+                "location": location,
+                "artist_id": b.artist_id,
+                "stage_name": b.artist.stage_name,
+                "category": b.artist.category.name if b.artist.category else "",
+                "is_verified": b.artist.is_verified,
+            }
+        )
+
+    return {
+        "returned_count": len(shows),
+        "upcoming_performances": shows,
+    }
+
+
+def get_my_contact_submissions(
+    user: Any,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Authenticated user read-only tool returning only the caller's own ContactMessage
+    submissions. Never exposes admin_notes or other users' submissions.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        raise ValueError("Authentication required to view contact submissions.")
+
+    try:
+        safe_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        safe_limit = 10
+
+    qs = ContactMessage.objects.filter(user=user).order_by("-created_at", "-id")
+    total_count = qs.count()
+    submissions = [
+        {
+            "reference_number": m.reference_number,
+            "category": m.category,
+            "category_display": m.get_category_display(),
+            "status": m.status,
+            "status_display": m.get_status_display(),
+            "message_preview": (m.message[:160] if m.message else ""),
+            "admin_response": m.admin_response or "",
+            "responded_at": _format_kolkata_dt(m.responded_at) if m.responded_at else None,
+            "created_at": _format_kolkata_dt(m.created_at),
+        }
+        for m in qs[:safe_limit]
+    ]
+    return {
+        "total_count": total_count,
+        "returned_count": len(submissions),
+        "submissions": submissions,
+    }
+
+
+def get_my_deactivation_status(user: Any) -> dict[str, Any]:
+    """
+    Authenticated user read-only tool returning only the caller's latest
+    AccountDeactivationRequest status. Never exposes admin_notes or reviewer info.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        raise ValueError("Authentication required to view account deactivation status.")
+
+    req = (
+        AccountDeactivationRequest.objects.filter(user=user)
+        .order_by("-requested_at", "-id")
+        .first()
+    )
+    if not req:
+        return {
+            "has_request": False,
+            "request": None,
+        }
+
+    return {
+        "has_request": True,
+        "request": {
+            "request_id": req.id,
+            "status": req.status,
+            "status_display": req.get_status_display(),
+            "reason": req.reason or "",
+            "requested_at": _format_kolkata_dt(req.requested_at),
+            "scheduled_deletion_at": (
+                _format_kolkata_dt(req.scheduled_deletion_at)
+                if req.scheduled_deletion_at
+                else None
+            ),
+            "reviewed_at": _format_kolkata_dt(req.reviewed_at) if req.reviewed_at else None,
+            "completed_at": _format_kolkata_dt(req.completed_at) if req.completed_at else None,
         },
     }
 
@@ -1847,11 +2573,18 @@ def get_artist_team_booking_details(
 PUBLIC_TOOL_REGISTRY = {
     "search_artists": search_artists,
     "get_artist_details": get_artist_details,
+    "get_artist_reviews": get_artist_reviews,
+    "get_upcoming_performances": get_upcoming_performances,
     "check_artist_availability": check_artist_availability,
     "get_categories": get_categories,
     "get_platform_policies": get_platform_policies,
     "search_collaboration_teams": search_collaboration_teams,
     "get_collaboration_team_details": get_collaboration_team_details,
+}
+
+SHARED_AUTH_TOOL_REGISTRY = {
+    "get_my_contact_submissions": get_my_contact_submissions,
+    "get_my_deactivation_status": get_my_deactivation_status,
 }
 
 CUSTOMER_TOOL_REGISTRY = {
@@ -1861,17 +2594,21 @@ CUSTOMER_TOOL_REGISTRY = {
     "get_team_booking_details": get_team_booking_details,
     "get_my_payment_status": get_my_payment_status,
     "get_cancellation_refund_details": get_cancellation_refund_details,
+    "get_my_customer_rescheduling_requests": get_my_customer_rescheduling_requests,
     "get_my_favorites": get_my_favorites,
     "get_my_notifications": get_my_notifications,
 }
 
 ARTIST_TOOL_REGISTRY = {
     "get_my_artist_profile": get_my_artist_profile,
+    "get_my_offers": get_my_offers,
+    "get_my_reviews": get_my_reviews,
     "get_my_incoming_bookings": get_my_incoming_bookings,
     "get_my_artist_booking_details": get_my_artist_booking_details,
     "get_my_earnings": get_my_earnings,
     "get_my_availability": get_my_availability,
     "get_my_rescheduling_requests": get_my_rescheduling_requests,
+    "get_my_support_tickets": get_my_support_tickets,
     "find_eligible_collaboration_partners": find_eligible_collaboration_partners,
     "get_my_collaboration_teams": get_my_collaboration_teams,
     "get_my_team_invitations": get_my_team_invitations,
@@ -1881,6 +2618,7 @@ ARTIST_TOOL_REGISTRY = {
 
 TOOL_REGISTRY = {
     **PUBLIC_TOOL_REGISTRY,
+    **SHARED_AUTH_TOOL_REGISTRY,
     **CUSTOMER_TOOL_REGISTRY,
     **ARTIST_TOOL_REGISTRY,
 }
@@ -1918,6 +2656,18 @@ def execute_tool(
             return {"error": str(exc)}
         except Exception:
             logger.exception("Unexpected error executing public chatbot tool %s", tool_name)
+            return {"error": "Unable to complete that lookup right now."}
+
+    if tool_name in SHARED_AUTH_TOOL_REGISTRY:
+        if not user or not getattr(user, "is_authenticated", False):
+            return {"error": "Authentication required to access this tool."}
+        func = SHARED_AUTH_TOOL_REGISTRY[tool_name]
+        try:
+            return func(user=user, **_filter_allowed_kwargs(func, kwargs))
+        except (ValueError, TypeError) as exc:
+            return {"error": str(exc)}
+        except Exception:
+            logger.exception("Unexpected error executing shared chatbot tool %s", tool_name)
             return {"error": "Unable to complete that lookup right now."}
 
     if tool_name in CUSTOMER_TOOL_REGISTRY:
