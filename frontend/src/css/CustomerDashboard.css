@@ -1659,12 +1659,12 @@
 
 .cd-favorites-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 20px;
 }
 
 .cd-favorites-grid--compact {
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 16px;
 }
 
@@ -1808,11 +1808,21 @@
 }
 
 .cd-fav-actions {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 12px;
+}
+
+.cd-fav-actions button {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.cd-fav-actions .cd-btn-primary {
+  grid-column: 1 / -1;
 }
 
 /* Notifications */
