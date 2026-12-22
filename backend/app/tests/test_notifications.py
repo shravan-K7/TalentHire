@@ -12,14 +12,18 @@ from django.utils import timezone
 
 from app.models import (
     ArtistProfile,
+    ArtistServiceDistrict,
     Booking,
     Category,
     CollaborationPackage,
     CollaborationTeam,
     CollaborationTeamMember,
+    Country,
+    District,
     EmailNotificationLog,
     Payment,
     Refund,
+    State,
     TeamBooking,
     TeamBookingMemberConfirmation,
 )
@@ -109,6 +113,20 @@ class EmailNotificationSystemTests(TestCase):
             is_active=True,
             is_verified=True,
         )
+
+        # Shared authoritative service district for collaboration eligibility
+        self.india, _ = Country.objects.get_or_create(name="India", code="IN")
+        self.maharashtra, _ = State.objects.get_or_create(
+            country=self.india,
+            name="Maharashtra",
+            code="MH",
+        )
+        self.mumbai_district, _ = District.objects.get_or_create(
+            state=self.maharashtra,
+            name="Mumbai Suburban",
+        )
+        ArtistServiceDistrict.objects.create(artist=self.artist, district=self.mumbai_district)
+        ArtistServiceDistrict.objects.create(artist=self.member_artist, district=self.mumbai_district)
 
         self.future_dt = timezone.now() + datetime.timedelta(days=10)
         self.future_day = self.future_dt.date()
@@ -430,6 +448,17 @@ class EmailNotificationSystemTests(TestCase):
         )
 
         self.client.force_login(self.artist_user)
+        # Negative check: artist without a shared service district is rejected with no email sent
+        with self.captureOnCommitCallbacks(execute=True):
+            denied = self.client.post(
+                f"/api/artist/teams/{team.id}/invite/",
+                data=json.dumps({"artist_id": self.unrelated_artist.id, "message": "Join us!"}),
+                content_type="application/json",
+            )
+        self.assertEqual(denied.status_code, 400)
+        self.assertIn("does not share any service districts", denied.json()["error"])
+        self.assertEqual(len(mail.outbox), 0)
+
         with self.captureOnCommitCallbacks(execute=True):
             res = self.client.post(
                 f"/api/artist/teams/{team.id}/invite/",
