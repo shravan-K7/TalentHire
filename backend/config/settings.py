@@ -54,6 +54,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "app",
+    "rest_framework",
+    "drf_spectacular",
 ]
 
 MIDDLEWARE = [
@@ -190,3 +192,35 @@ PHOTON_API_URL = os.getenv("PHOTON_API_URL", "https://photon.komoot.io").rstrip(
 # Gemini AI Chatbot Configuration
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.AllowAny",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/minute",
+        "user": "120/minute",
+        "support": "5/hour",
+    },
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "TalentHire DRF API",
+    "DESCRIPTION": (
+        "Incremental Django REST Framework endpoints for TalentHire. "
+        "Authentication uses Django session cookies with CSRF protection "
+        "for state-changing requests."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "TAGS": [
+        {"name": "Categories", "description": "Artist category lookup endpoints."},
+        {"name": "Locations", "description": "State, district, and city lookup endpoints."},
+        {"name": "Support", "description": "Customer support inquiry endpoints."},
+    ],
+}

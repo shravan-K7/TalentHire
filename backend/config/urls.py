@@ -2,7 +2,12 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
-from app import views
+from drf_spectacular.views import (
+    SpectacularAPIView,
+    SpectacularRedocView,
+    SpectacularSwaggerView,
+)
+from app import api_views, views
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -97,6 +102,16 @@ urlpatterns = [
 
     path("api/artist/profile/", views.artist_profile_view, name="api_artist_profile"),
     path("api/artist/categories/", views.artist_categories, name="api_artist_categories"),
+    # DRF Incremental Enhancement Endpoints
+    path("api/drf/categories/", api_views.drf_categories_list_view, name="api_drf_categories"),
+    path("api/drf/locations/states/", api_views.drf_location_states_view, name="api_drf_location_states"),
+    path("api/drf/locations/districts/", api_views.drf_location_districts_view, name="api_drf_location_districts"),
+    path("api/drf/locations/cities/", api_views.drf_location_cities_view, name="api_drf_location_cities"),
+    path("api/drf/support/inquiry/", api_views.drf_customer_support_inquiry_view, name="api_drf_support_inquiry"),
+    # OpenAPI Schema & Interactive API Documentation
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
+    path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
     path("api/payments/bookings/<int:booking_id>/create-order/", views.create_razorpay_order_view, name="create_razorpay_order"),
     path("api/bookings/<int:booking_id>/create-order/", views.create_razorpay_order_view, name="api_create_razorpay_order"),
     path("api/bookings/<int:booking_id>/refund/retry/", views.retry_booking_refund_view, name="api_retry_booking_refund"),
